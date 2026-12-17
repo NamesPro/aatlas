@@ -1,4 +1,4 @@
--- Atlas UI Library  |  local Atlas = loadstring(game:HttpGet(URL))()
+-- Atlas UI Library1  |  local Atlas = loadstring(game:HttpGet(URL))()
 -- Funciona no PC e no celular. Ícones: nomes embutidos ("dashboard"), "rbxassetid://..."
 -- ou Nebula Icons no formato "Pack:nome" (ex.: "Lucide:house", "Phosphor:hand", "Material:view_in_ar")
 if not game:IsLoaded() then game.Loaded:Wait() end
@@ -278,50 +278,22 @@ end
 -- "opacity" do CSS: aplica num elemento e em tudo dentro dele, sem borrar
 local function setAlpha(root, alpha)
 	fx[root] = alpha < 1 and alpha or nil
-	-- multiplicador vindo dos ancestrais acima de root
-	local outside, anc = 1, root.Parent
-	while anc do
-		outside *= fx[anc] or 1
-		anc = anc.Parent
-	end
-	local rootEff = outside * (fx[root] or 1)
-	local eff = { [root] = rootEff }
-	local function apply(d, a)
+	local all = root:GetDescendants()
+	all[#all + 1] = root
+	for _, d in all do
 		local props = fadeProps(d)
-		if not props then return end
-		local b = base[d]
-		if a < 1 and not b then
-			b = {}
-			for _, p in props do b[p] = d[p] end
-			base[d] = b
-		end
-		if b then
-			for p, v in b do d[p] = 1 - (1 - v) * a end
-			if a >= 1 then base[d] = nil end
-		end
-	end
-	apply(root, rootEff)
-	for _, d in root:GetDescendants() do
-		local par = d.Parent
-		local pa = eff[par]
-		if not pa then
-			-- fallback caso GetDescendants não venha em ordem pai->filho
-			local chain = {}
-			local q = par
-			while q and q ~= root and not eff[q] do
-				chain[#chain + 1] = q
-				q = q.Parent
+		if props then
+			local a, b = effective(d), base[d]
+			if a < 1 and not b then
+				b = {}
+				for _, p in props do b[p] = d[p] end
+				base[d] = b
 			end
-			pa = q and (q == root and rootEff or eff[q]) or outside
-			for i = #chain, 1, -1 do
-				local n = chain[i]
-				pa *= fx[n] or 1
-				eff[n] = pa
+			if b then
+				for p, v in b do d[p] = 1 - (1 - v) * a end
+				if a >= 1 then base[d] = nil end
 			end
 		end
-		local a = pa * (fx[d] or 1)
-		eff[d] = a
-		apply(d, a)
 	end
 end
 local TEXT_ALIAS = { ImageColor3 = "TextColor3", ImageTransparency = "TextTransparency" }
@@ -342,7 +314,7 @@ local function setProp(o, p, v)
 	end
 end
 
-local SPEED = 1.0 -- 1.65 no original deixa as animações mais lentas
+local SPEED = 1.65 -- maior = animações mais lentas
 local jobs = {}
 local function tween(o, props, dur, ease, done, delay)
 	if not o then return end
@@ -875,9 +847,19 @@ end)
 local TABS, pages, cards, current = {}, {}, {}, nil
 
 local tabButtons = {}
+local tabRun = 0
+-- FIX: после любой серии переключений гарантируем, что видна ровно текущая страница
+local function settlePages()
+	for key, p in pages do
+		local L = p.layer
+		if not L.group then L.host.Visible = key == current end
+	end
+end
 local function selectTab(id)
-	if id == current then return end
+	if id == current or not pages[id] then return end
 	closePopup()
+	tabRun += 1
+	local myRun = tabRun
 	local from, to = pages[current], pages[id]
 	current = id
 	for key, b in tabButtons do
@@ -889,6 +871,9 @@ local function selectTab(id)
 	end
 	fade(from.layer, false, 8, DUR, function()
 		if current == id and not to.layer.host.Visible then fade(to.layer, true, 8) end
+	end)
+	task.delay(DUR * SPEED * 2 + 0.25, function()
+		if myRun == tabRun then settlePages() end
 	end)
 end
 local function addTab(name, iconName)
@@ -980,10 +965,8 @@ local function overlayButton(f)
 	return new("TextButton", { Size = UDim2.fromScale(1, 1), ZIndex = 3, Parent = f })
 end
 
-local forcedId -- id atual quando build() cria um elemento com Flag
-
 local function Toggle(card, name, desc, default, badge, onChange)
-	local id, value = forcedId or (card.prefix .. name), default == true
+	local id, value = card.prefix .. name, default == true
 	local f, n = row(card, name, desc, 32, 0, 44, badge)
 	local sw = new("Frame", { AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, 0, 0.5, 0), Size = UDim2.fromOffset(34, 20), BackgroundColor3 = C.ctl, Parent = f })
 	corner(sw, 10)
@@ -1031,7 +1014,7 @@ local function CheckBox(parent, size, iconSize)
 end
 
 local function Check(card, name, desc, badge, default)
-	local id, value = forcedId or (card.prefix .. name), default == true
+	local id, value = card.prefix .. name, default == true
 	local f, n = row(card, name, desc, 32, 30, 0, badge)
 	local box, paint, bs = CheckBox(f, 20, 16)
 	box.Position = UDim2.new(0, 10, 0.5, 0)
@@ -1072,7 +1055,7 @@ local function Slider(card, name, desc, default, min, max, inc)
 	local range = math.max(max - min, 1e-6)
 	local function snap(v) return tonumber(string.format("%.4f", math.clamp(min + math.floor((v - min) / inc + 0.5) * inc, min, max))) end
 	default = snap(default)
-	local id = forcedId or (card.prefix .. name)
+	local id = card.prefix .. name
 	local goal, cur, shown = default, default, default
 	local f = row(card, name, desc, 50, 0, 40)
 	local setNumber = Odometer(f, 12, C.mid, MEDIUM, default, { AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, 0, 0, 2) })
@@ -1130,7 +1113,7 @@ local function Slider(card, name, desc, default, min, max, inc)
 end
 
 local function Button(card, name, desc, text, badge, callback)
-	local id = forcedId or (card.prefix .. name)
+	local id = card.prefix .. name
 	local f = row(card, name, desc, 32, 0, 84, badge)
 	local b = new("TextButton", { AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, 0, 0.5, 0), Size = UDim2.fromOffset(72, 26), BackgroundColor3 = C.ctl, Text = text, TextSize = 12, Parent = f })
 	corner(b, 7)
@@ -1141,7 +1124,7 @@ local function Button(card, name, desc, text, badge, callback)
 end
 
 local function Dropdown(card, name, desc, items, multi, default)
-	local id = forcedId or (card.prefix .. name)
+	local id = card.prefix .. name
 	items = table.clone(items or {})
 	local selected = {}
 	if type(default) == "table" then
@@ -1227,7 +1210,7 @@ end
 
 local PRESETS = { "ffffff", "f87171", "fb923c", "facc15", "4ade80", "60a5fa", "c084fc" }
 local function Picker(card, name, desc, default)
-	local id = forcedId or (card.prefix .. name)
+	local id = card.prefix .. name
 	local h, s, v = (default or hex("4595e6")):ToHSV()
 	local f = row(card, name, desc, 32, 0, 44)
 	local swatch = new("TextButton", { AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -3, 0.5, 0), Size = UDim2.fromOffset(30, 18), BackgroundColor3 = C.white, Parent = f })
@@ -1333,7 +1316,7 @@ local function boxedInput(parent, placeholder, ic, width, height, maxLen)
 end
 
 local function Input(card, name, desc, placeholder, default)
-	local id = forcedId or (card.prefix .. name)
+	local id = card.prefix .. name
 	local f = row(card, name, desc, 32, 0, 140)
 	local tb, holder = boxedInput(f, placeholder, "edit", UDim2.fromOffset(132, 26))
 	holder.AnchorPoint, holder.Position = Vector2.new(1, 0.5), UDim2.new(1, 0, 0.5, 0)
@@ -1347,7 +1330,7 @@ local binds, binding, menuKey = {}, nil, options.MenuKey or "RightShift"
 local refreshHud
 local function Keybind(card, name, desc, key, isMenu, onPress)
 	if TOUCH and isMenu then desc = "Use the floating button" end
-	local id = forcedId or (card.prefix .. name)
+	local id = card.prefix .. name
 	local f = row(card, name, desc, 32, 0, 112)
 	local b = new("TextButton", { AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, 0, 0.5, 0), Size = UDim2.fromOffset(104, 26), BackgroundColor3 = C.ctl, Parent = f })
 	corner(b, 7)
@@ -2013,9 +1996,11 @@ end
 
 local cloudOpen, minimized, hidden = false, false, false
 cloudBtn.Visible = type(options.Cloud) == "table" and options.Cloud.BaseUrl ~= nil
+local searching, setSearch = false, nil
 local function setCloud(open)
 	if cloudOpen == open then return end
 	cloudOpen = open
+	if open and searching and setSearch then setSearch(false) end
 	closePopup()
 	cloudBtn:SetAttribute("On", open)
 	tween(cloudBtn, { BackgroundTransparency = open and 0 or 1 }, FAST)
@@ -2025,6 +2010,7 @@ end
 local function setMinimized(v)
 	minimized = v
 	closePopup()
+	if v and searching and setSearch then setSearch(false) end
 	if v then setCloud(false) end
 	body.host.Visible = true
 	tween(win, { Size = UDim2.fromOffset(WIDTH, v and TOP or HEIGHT) })
@@ -2038,6 +2024,7 @@ local function setHidden(v)
 	hideRun += 1
 	local me = hideRun
 	closePopup()
+	if v and searching and setSearch then setSearch(false) end
 	win.Visible = true
 	tween(winScale, { Scale = BASE * (v and 0.96 or 1) })
 	tween(backdrop, { BackgroundTransparency = v and 1 or 0 })
@@ -2090,10 +2077,17 @@ end
 on(workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"), rescale)
 
 -- ===================== busca =====================
-local searching = false
+-- FIX: пустое состояние, когда ничего не найдено (раньше окно просто оставалось пустым)
+local noResults = new("Frame", { Size = UDim2.fromScale(1, 1), ZIndex = 4, Visible = false, Parent = pageArea })
+list(noResults, 6, false, { HorizontalAlignment = Enum.HorizontalAlignment.Center, VerticalAlignment = Enum.VerticalAlignment.Center })
+icon("search_off", 28, C.dim, noResults, { LayoutOrder = 1 })
+label(noResults, "No results", 14, C.white, SEMI, { Size = UDim2.new(1, 0, 0, 18), LayoutOrder = 2, TextXAlignment = Enum.TextXAlignment.Center })
+label(noResults, "Try a different search", 12, C.dim, nil, { Size = UDim2.new(1, 0, 0, 16), LayoutOrder = 3, TextXAlignment = Enum.TextXAlignment.Center })
+
 local function runSearch()
 	local q = searchInput.Text:lower():match("^%s*(.-)%s*$")
-	local found = {}
+	closePopup() -- FIX: выпадающие списки/пикеры оставались висеть над скрытыми карточками
+	local found, any = {}, false
 	for _, card in cards do
 		local head = card.title:lower():find(q, 1, true) ~= nil
 		local hits = 0
@@ -2108,7 +2102,7 @@ local function runSearch()
 			end
 			if ok and not it.sep then hits += 1 end
 		end
-		local show = q == "" or hits > 0
+		local show = q == "" or hits > 0 or (#card.items == 0 and head)
 		if card.match ~= show then
 			card.match = show
 			card.scale = card.scale or new("UIScale", { Parent = card.frame })
@@ -2122,15 +2116,19 @@ local function runSearch()
 				task.delay(DUR * SPEED, function() if not card.match then card.wrap.Visible = false end end)
 			end
 		end
-		if show then found[card.page] = true end
+		if show then found[card.page] = true any = true end
 	end
+	noResults.Visible = q ~= "" and not any
 	if q ~= "" and not found[current] then
 		for _, t in TABS do
 			if found[t[1]] then selectTab(t[1]) break end
 		end
 	end
+	-- FIX: после фильтрации возвращаемся наверх, иначе можно оказаться в пустой прокрутке
+	local page = pages[current]
+	if page and q ~= "" then page.sf.CanvasPosition = Vector2.zero end
 end
-local function setSearch(open)
+function setSearch(open)
 	searching = open
 	tween(searchBox, { Size = UDim2.fromOffset(open and 128 or 0, 26) })
 	tween(searchStroke, { Transparency = 1 })
@@ -2148,11 +2146,7 @@ on(searchInput.FocusLost, function()
 	task.delay(0.15, function() if searching and searchInput.Text == "" and not searchInput:IsFocused() then setSearch(false) end end)
 end)
 
-local edgeClock = 0
-local function edgeFade(dt)
-	edgeClock += dt or 0
-	if edgeClock < 0.05 then return end
-	edgeClock = 0
+local function edgeFade()
 	local page = pages[current]
 	if not page or hidden or minimized or cloudOpen or not page.layer.host.Visible then return end
 	local top_, bottom = page.sf.AbsolutePosition.Y, page.sf.AbsolutePosition.Y + page.sf.AbsoluteWindowSize.Y
@@ -2164,8 +2158,7 @@ local function edgeFade(dt)
 				local state = not it.match and 0 or edge and 0.15 or 1
 				if it.state ~= state and it.f.Visible then
 					it.state = state
-					-- Position de children de UIListLayout é ignorado/força relayout: só Alpha
-					tween(it.inner, { Alpha = state })
+					tween(it.inner, { Alpha = state, Position = UDim2.fromOffset(0, edge and 8 or 0) })
 				end
 			end
 		end
@@ -2273,9 +2266,12 @@ end
 local function build(card, o, factory)
 	local name = o.Name or "Element"
 	local id = uniqueName(card, name, o.Flag)
-	forcedId = id
+	local oldPrefix = card.prefix
+	card.prefix = id:sub(1, #id - #name)
+	if card.prefix .. name ~= id then card.prefix = id .. "#" end
+	id = card.prefix .. name
 	local extra = factory(name, o.Description or "")
-	forcedId = nil
+	card.prefix = oldPrefix
 	local f = flags[id]
 	if o.Flag then usedIds[o.Flag] = id end
 	local element = {}
@@ -2310,8 +2306,7 @@ local function wrapCard(card)
 	end
 	function Card_:AddSlider(o)
 		local min, max = o.Min or 0, o.Max or 100
-		local default = o.Default ~= nil and o.Default or min
-		return (build(card, o, function(n, d) Slider(card, n, d, default, min, max, o.Increment or 1) end))
+		return (build(card, o, function(n, d) Slider(card, n, d, o.Default or min, min, max, o.Increment or 1) end))
 	end
 	function Card_:AddDropdown(o)
 		local e, refresh = build(card, o, function(n, d) return Dropdown(card, n, d, o.Options, o.Multi, o.Default) end)
@@ -2362,30 +2357,13 @@ function Window:SetVisible(v) setHidden(not v) end
 function Window:Toggle() setHidden(not hidden) end
 function Window:SaveConfig(name) saveCfg(name) end
 function Window:LoadConfig(name) loadCfg(name) end
-local function syncToggle(name, v)
-	local f = flags[name]
-	if f and f.get() ~= v then f.set(v) end
-end
-function Window:SetNotifications(v)
-	notifFlag = v == true
-	syncToggle("atlas_notifications", notifFlag)
-end
+function Window:SetNotifications(v) notifFlag = v end
 function Window:SetStatBar(v)
 	if type(v) == "table" then v = setStatItems(v) end
-	v = v == true
-	syncToggle("atlas_statbar", v)
 	showPanel(stats, v, UDim2.fromOffset(0, -10))
 end
-function Window:SetWatermark(v)
-	v = v == true
-	syncToggle("atlas_watermark", v)
-	showPanel(watermark, v, UDim2.fromOffset(-14, 0))
-end
-function Window:SetKeybindList(v)
-	v = v == true
-	syncToggle("atlas_keybinds", v)
-	showPanel(hud, v, UDim2.fromOffset(-14, 0))
-end
+function Window:SetWatermark(v) showPanel(watermark, v, UDim2.fromOffset(-14, 0)) end
+function Window:SetKeybindList(v) showPanel(hud, v, UDim2.fromOffset(-14, 0)) end
 function Window:OnUnload(f) unloadHooks[#unloadHooks + 1] = f end
 function Window:Unload() unload() end
 
