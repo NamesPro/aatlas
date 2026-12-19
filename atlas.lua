@@ -1,5 +1,5 @@
 --[[
-	Atlas UI Library v2.0 (rewritten)
+	Atlas UI Library v2.01 (rewritten)
 	PC + mobile (touch-first layout), WindUI-style extras, backwards compatible with Atlas v1.
 
 	Usage:
@@ -1371,6 +1371,8 @@ local function buildSession(options)
 		end
 	end
 
+	local closePopup -- forward declaration: defined below, but selectTab() already closes popups
+
 	local function selectTab(id, instant)
 		if id == current then return end
 		local to = pages[id]
@@ -1599,7 +1601,7 @@ local function buildSession(options)
 
 	-- ===================== popups =====================
 	local openPopup
-	local function closePopup()
+	function closePopup()
 		local p = openPopup
 		if not p then return end
 		openPopup = nil
@@ -1709,1711 +1711,1717 @@ local function buildSession(options)
 		if onMinimizeChanged then onMinimizeChanged(v) end
 	end
 
-	local function setHidden(v)
-		v = v == true
-		if hidden == v then return end
-		hidden = v
-		if v then closePopup() end
-		win.Visible = not v
-		if onHiddenChanged then onHiddenChanged(v) end
-	end
+	-- Builder block below is wrapped in `do ... end` and its shared locals are hoisted above it:
+	-- this keeps the live register count under Luau's 200-register-per-function limit
+	-- (compile error: "Out of local registers when trying to allocate setFps").
+	local setHidden, flags, order, decorated, logFlag, binds, bindingRec, refreshHud, cancelBind, commitBind, addCard
+	do
+		function setHidden(v)
+			v = v == true
+			if hidden == v then return end
+			hidden = v
+			if v then closePopup() end
+			win.Visible = not v
+			if onHiddenChanged then onHiddenChanged(v) end
+		end
 
-	-- flags
-	local flags, order = {}, {}
-	local decorated = {}
-	local usedIds = {}
-	local function uniqueId(base)
-		local id, i = base, 2
-		while usedIds[id] do
-			id = base .. "_" .. i
-			i += 1
+		-- flags
+		flags, order = {}, {}
+		decorated = {}
+		local usedIds = {}
+		local function uniqueId(base)
+			local id, i = base, 2
+			while usedIds[id] do
+				id = base .. "_" .. i
+				i += 1
+			end
+			usedIds[id] = true
+			return id
 		end
-		usedIds[id] = true
-		return id
-	end
-	local function register(id, kind, def)
-		flags[id] = { id = id, kind = kind, get = def.get, set = def.set, name = def.name, multi = def.multi, key = def.key, extraGet = def.extraGet, menu = def.menu }
-		order[#order + 1] = id
-	end
-	local function rawKey(f)
-		if f.key then return f.key() end
-		local raw = f.get()
-		if type(raw) == "table" then
-			local parts = {}
-			for i, v in raw do parts[i] = tostring(v) end
-			return table.concat(parts, "\0")
+		local function register(id, kind, def)
+			flags[id] = { id = id, kind = kind, get = def.get, set = def.set, name = def.name, multi = def.multi, key = def.key, extraGet = def.extraGet, menu = def.menu }
+			order[#order + 1] = id
 		end
-		return tostring(raw)
-	end
-	local function valueOf(id)
-		local f = flags[id]
-		if not f then return nil end
-		local v = f.get()
-		if f.kind == "color" then
-			if typeof(v) == "Color3" then return v end
-			local s = tostring(v)
-			local hexOnly = s:match("^(#[%x]+):[%d%.]+$") or s
-			local ok, c = pcall(Color3.fromHex, hexOnly)
-			return ok and c or Color3.new(1, 1, 1)
+		local function rawKey(f)
+			if f.key then return f.key() end
+			local raw = f.get()
+			if type(raw) == "table" then
+				local parts = {}
+				for i, v in raw do parts[i] = tostring(v) end
+				return table.concat(parts, "\0")
+			end
+			return tostring(raw)
 		end
-		if f.kind == "list" and not f.multi then return v and v[1] end
-		return v
-	end
-	local function logFlag(id)
-		local f = flags[id]
-		if not f then return end
-		local key = rawKey(f)
-		if key == f.last then return end
-		f.last = key
-		if f.callback then fork(f.callback, valueOf(id), f.extraGet and f.extraGet()) end
-	end
+		local function valueOf(id)
+			local f = flags[id]
+			if not f then return nil end
+			local v = f.get()
+			if f.kind == "color" then
+				if typeof(v) == "Color3" then return v end
+				local s = tostring(v)
+				local hexOnly = s:match("^(#[%x]+):[%d%.]+$") or s
+				local ok, c = pcall(Color3.fromHex, hexOnly)
+				return ok and c or Color3.new(1, 1, 1)
+			end
+			if f.kind == "list" and not f.multi then return v and v[1] end
+			return v
+		end
+		function logFlag(id)
+			local f = flags[id]
+			if not f then return end
+			local key = rawKey(f)
+			if key == f.last then return end
+			f.last = key
+			if f.callback then fork(f.callback, valueOf(id), f.extraGet and f.extraGet()) end
+		end
 
-	local function titleCase(s)
-		return (tostring(s):gsub("^%l", string.upper))
-	end
+		local function titleCase(s)
+			return (tostring(s):gsub("^%l", string.upper))
+		end
 
-	local function decorate(element, ctrl, id, o, card, hasFlag)
-		decorated[#decorated + 1] = element
-		local outer, inner = ctrl.f, ctrl.inner
-		local locked = false
-		local titleText = ctrl.title or o.Name or ""
-		local descText = ctrl.desc or o.Description or ""
-		local lockBtn = new("TextButton", { Size = UDim2.fromScale(1, 1), ZIndex = 8, Visible = false, BackgroundColor3 = C.bg, BackgroundTransparency = 0.12, Parent = inner })
-		corner(lockBtn, 6)
-		icon("shield", TOUCH and 20 or 16, C.white, lockBtn, { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), ZIndex = 9 })
-		addPainter(lockBtn, function() lockBtn.BackgroundColor3 = C.bg end)
-		function element:SetLocked(v)
-			locked = v == true
-			if locked and ctrl.autoHeight then
-				lockBtn.Size = UDim2.fromOffset(math.max(1, inner.AbsoluteSize.X / math.max(0.01, geo.base)), math.max(1, inner.AbsoluteSize.Y / math.max(0.01, geo.base)))
-			end
-			lockBtn.Visible = locked
-			if locked then closePopup() end
-			if ctrl.onLocked then ctrl.onLocked(locked) end
-		end
-		function element:Lock() element:SetLocked(true) end
-		function element:Unlock() element:SetLocked(false) end
-		function element:GetLocked() return locked end
-		function element:SetVisible(v) outer.Visible = v ~= false end
-		function element:GetTitle() return titleText end
-		function element:SetTitle(t)
-			titleText = tostring(t or "")
-			if ctrl.nameLabel then
-				ctrl.nameLabel.Text = titleText
-				if not ctrl.fixedNameWidth then ctrl.nameLabel.Size = UDim2.fromOffset(math.ceil(textWidth(titleText, 13, SEMI)) + 1, 17) end
-			end
-			if ctrl.item then ctrl.item.text = (titleText .. " " .. descText .. " " .. (ctrl.searchExtra or "")):lower() end
-		end
-		function element:SetDesc(d)
-			descText = tostring(d or "")
-			if ctrl.descLabel then ctrl.descLabel.Text = descText end
-			if ctrl.item then ctrl.item.text = (titleText .. " " .. descText .. " " .. (ctrl.searchExtra or "")):lower() end
-		end
-		if ctrl.methods then
-			for k, fn in ctrl.methods do
-				if element[k] == nil then element[k] = fn end
-			end
-		end
-		if hasFlag and flags[id] then
-			function element:Get() return valueOf(id) end
-			function element:Set(v, extra)
-				local f = flags[id]
-				if not f then return end
-				if f.kind == "color" then
-					if typeof(v) == "Color3" then v = "#" .. v:ToHex() end
-				elseif f.kind == "list" and type(v) ~= "table" then
-					v = { v }
-				elseif f.kind == "bind" and type(v) == "string" then
-					v = v
+		local function decorate(element, ctrl, id, o, card, hasFlag)
+			decorated[#decorated + 1] = element
+			local outer, inner = ctrl.f, ctrl.inner
+			local locked = false
+			local titleText = ctrl.title or o.Name or ""
+			local descText = ctrl.desc or o.Description or ""
+			local lockBtn = new("TextButton", { Size = UDim2.fromScale(1, 1), ZIndex = 8, Visible = false, BackgroundColor3 = C.bg, BackgroundTransparency = 0.12, Parent = inner })
+			corner(lockBtn, 6)
+			icon("shield", TOUCH and 20 or 16, C.white, lockBtn, { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), ZIndex = 9 })
+			addPainter(lockBtn, function() lockBtn.BackgroundColor3 = C.bg end)
+			function element:SetLocked(v)
+				locked = v == true
+				if locked and ctrl.autoHeight then
+					lockBtn.Size = UDim2.fromOffset(math.max(1, inner.AbsoluteSize.X / math.max(0.01, geo.base)), math.max(1, inner.AbsoluteSize.Y / math.max(0.01, geo.base)))
 				end
-				f.set(v, extra)
-				logFlag(id)
+				lockBtn.Visible = locked
+				if locked then closePopup() end
+				if ctrl.onLocked then ctrl.onLocked(locked) end
 			end
-		end
-		if windowLocked or o.Locked then element:SetLocked(true) end
-		return element
-	end
-
-	local function build(card, o, factory)
-		card.n += 1
-		local name = o.Name or "Element"
-		local hasFlag = not o._noFlag
-		local id
-		if hasFlag then
-			id = uniqueId(o.Flag ~= nil and tostring(o.Flag) or (card.prefix .. name))
-		end
-		local ctrl = factory(id, name, o)
-		local elem = {}
-		ctrl.f.LayoutOrder = card.n
-		local flag = id and flags[id]
-		if flag then
-			if ctrl.hasFlagCallback then
-				flag.callback = ctrl.flagCallback
-			else
-				flag.callback = o.Callback
-			end
-			flag.noSave = o.Save == false
-			flag.last = rawKey(flag)
-			Window.Flags[o.Flag ~= nil and tostring(o.Flag) or id] = elem
-		end
-		decorate(elem, ctrl, id, o, card, hasFlag)
-		if flag and flag.kind == "bool" and o.Default and o.Callback then
-			fork(o.Callback, true)
-		end
-		return elem, ctrl, id
-	end
-
-	local function addItem(card, entry)
-		entry.seq = card.n
-		entry.match = true
-		card.items[#card.items + 1] = entry
-		return entry
-	end
-
-	-- ===================== rows & shared helpers =====================
-	local function rowBase(card, height)
-		local outer = new("Frame", { Size = UDim2.new(1, 0, 0, height or ROW), BackgroundTransparency = 1, Parent = card.body })
-		local inner = new("Frame", { Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Parent = outer })
-		return outer, inner
-	end
-
-	local function textBlock(inner, name, desc, reserve)
-		local nameLabel = label(inner, name, 13, C.white, SEMI, { Position = UDim2.fromOffset(0, ROW_NAME_Y), Size = UDim2.new(1, -(reserve or 0), 0, 17) })
-		local descLabel
-		if desc and desc ~= "" then
-			descLabel = label(inner, desc, 11, C.mid, nil, { Position = UDim2.fromOffset(0, ROW_DESC_Y), Size = UDim2.new(1, -(reserve or 0), 0, 14) })
-		end
-		addPainter(inner, function()
-			nameLabel.TextColor3 = C.white
-			if descLabel then descLabel.TextColor3 = C.mid end
-		end)
-		return nameLabel, descLabel
-	end
-
-	local function finishCtrl(ctrl, card, name, desc, o, extra)
-		ctrl.fixedNameWidth = true
-		ctrl.title = name
-		ctrl.desc = desc
-		local text = (name .. " " .. (desc or "") .. " " .. (o.SearchTags and table.concat(o.SearchTags, " ") or "") .. " " .. (extra or "")):lower()
-		ctrl.item = addItem(card, { widget = ctrl.f, label = ctrl.nameLabel, desc = ctrl.descLabel, text = text })
-		return ctrl
-	end
-
-	local function makeCheck(parent, init, onToggle, size)
-		size = size or CHK
-		local box = new("TextButton", { Size = UDim2.fromOffset(size, size), AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, 0, 0.5, 0), BackgroundColor3 = C.ctl, Parent = parent })
-		corner(box, 5)
-		local boxStroke = stroke(box, C.line)
-		local chk = icon("check", math.floor(size * 0.68), C.bg, box, { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), ImageTransparency = 1 })
-		local sc = new("UIScale", { Scale = 1, Parent = chk })
-		local value = init == true
-		local function paintBg(animate)
-			local dur = animate and FAST or 0.01
-			tween(box, { BackgroundColor3 = value and C.white or C.ctl }, dur)
-			tween(boxStroke, { Transparency = value and 1 or 0, Color = C.line }, dur)
-		end
-		local function paintIcon(animate)
-			chk.ImageColor3 = C.bg
-			if animate then
-				if value then
-					chk.ImageTransparency = 0
-					sc.Scale = 0.4
-					tween(sc, { Scale = 1 }, FAST)
+			function element:Lock() element:SetLocked(true) end
+			function element:Unlock() element:SetLocked(false) end
+			function element:GetLocked() return locked end
+			function element:SetVisible(v) outer.Visible = v ~= false end
+			function element:GetTitle() return titleText end
+			function element:SetTitle(t)
+				titleText = tostring(t or "")
+				if ctrl.nameLabel then
+					ctrl.nameLabel.Text = titleText
+					if not ctrl.fixedNameWidth then ctrl.nameLabel.Size = UDim2.fromOffset(math.ceil(textWidth(titleText, 13, SEMI)) + 1, 17) end
 				end
-				tween(chk, { ImageTransparency = value and 0 or 1 }, FAST)
-			else
-				chk.ImageTransparency = value and 0 or 1
-				sc.Scale = 1
+				if ctrl.item then ctrl.item.text = (titleText .. " " .. descText .. " " .. (ctrl.searchExtra or "")):lower() end
 			end
+			function element:SetDesc(d)
+				descText = tostring(d or "")
+				if ctrl.descLabel then ctrl.descLabel.Text = descText end
+				if ctrl.item then ctrl.item.text = (titleText .. " " .. descText .. " " .. (ctrl.searchExtra or "")):lower() end
+			end
+			if ctrl.methods then
+				for k, fn in ctrl.methods do
+					if element[k] == nil then element[k] = fn end
+				end
+			end
+			if hasFlag and flags[id] then
+				function element:Get() return valueOf(id) end
+				function element:Set(v, extra)
+					local f = flags[id]
+					if not f then return end
+					if f.kind == "color" then
+						if typeof(v) == "Color3" then v = "#" .. v:ToHex() end
+					elseif f.kind == "list" and type(v) ~= "table" then
+						v = { v }
+					elseif f.kind == "bind" and type(v) == "string" then
+						v = v
+					end
+					f.set(v, extra)
+					logFlag(id)
+				end
+			end
+			if windowLocked or o.Locked then element:SetLocked(true) end
+			return element
 		end
-		paintBg(false)
-		paintIcon(false)
-		addPainter(box, function()
+
+		local function build(card, o, factory)
+			card.n += 1
+			local name = o.Name or "Element"
+			local hasFlag = not o._noFlag
+			local id
+			if hasFlag then
+				id = uniqueId(o.Flag ~= nil and tostring(o.Flag) or (card.prefix .. name))
+			end
+			local ctrl = factory(id, name, o)
+			local elem = {}
+			ctrl.f.LayoutOrder = card.n
+			local flag = id and flags[id]
+			if flag then
+				if ctrl.hasFlagCallback then
+					flag.callback = ctrl.flagCallback
+				else
+					flag.callback = o.Callback
+				end
+				flag.noSave = o.Save == false
+				flag.last = rawKey(flag)
+				Window.Flags[o.Flag ~= nil and tostring(o.Flag) or id] = elem
+			end
+			decorate(elem, ctrl, id, o, card, hasFlag)
+			if flag and flag.kind == "bool" and o.Default and o.Callback then
+				fork(o.Callback, true)
+			end
+			return elem, ctrl, id
+		end
+
+		local function addItem(card, entry)
+			entry.seq = card.n
+			entry.match = true
+			card.items[#card.items + 1] = entry
+			return entry
+		end
+
+		-- ===================== rows & shared helpers =====================
+		local function rowBase(card, height)
+			local outer = new("Frame", { Size = UDim2.new(1, 0, 0, height or ROW), BackgroundTransparency = 1, Parent = card.body })
+			local inner = new("Frame", { Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Parent = outer })
+			return outer, inner
+		end
+
+		local function textBlock(inner, name, desc, reserve)
+			local nameLabel = label(inner, name, 13, C.white, SEMI, { Position = UDim2.fromOffset(0, ROW_NAME_Y), Size = UDim2.new(1, -(reserve or 0), 0, 17) })
+			local descLabel
+			if desc and desc ~= "" then
+				descLabel = label(inner, desc, 11, C.mid, nil, { Position = UDim2.fromOffset(0, ROW_DESC_Y), Size = UDim2.new(1, -(reserve or 0), 0, 14) })
+			end
+			addPainter(inner, function()
+				nameLabel.TextColor3 = C.white
+				if descLabel then descLabel.TextColor3 = C.mid end
+			end)
+			return nameLabel, descLabel
+		end
+
+		local function finishCtrl(ctrl, card, name, desc, o, extra)
+			ctrl.fixedNameWidth = true
+			ctrl.title = name
+			ctrl.desc = desc
+			local text = (name .. " " .. (desc or "") .. " " .. (o.SearchTags and table.concat(o.SearchTags, " ") or "") .. " " .. (extra or "")):lower()
+			ctrl.item = addItem(card, { widget = ctrl.f, label = ctrl.nameLabel, desc = ctrl.descLabel, text = text })
+			return ctrl
+		end
+
+		local function makeCheck(parent, init, onToggle, size)
+			size = size or CHK
+			local box = new("TextButton", { Size = UDim2.fromOffset(size, size), AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, 0, 0.5, 0), BackgroundColor3 = C.ctl, Parent = parent })
+			corner(box, 5)
+			local boxStroke = stroke(box, C.line)
+			local chk = icon("check", math.floor(size * 0.68), C.bg, box, { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), ImageTransparency = 1 })
+			local sc = new("UIScale", { Scale = 1, Parent = chk })
+			local value = init == true
+			local function paintBg(animate)
+				local dur = animate and FAST or 0.01
+				tween(box, { BackgroundColor3 = value and C.white or C.ctl }, dur)
+				tween(boxStroke, { Transparency = value and 1 or 0, Color = C.line }, dur)
+			end
+			local function paintIcon(animate)
+				chk.ImageColor3 = C.bg
+				if animate then
+					if value then
+						chk.ImageTransparency = 0
+						sc.Scale = 0.4
+						tween(sc, { Scale = 1 }, FAST)
+					end
+					tween(chk, { ImageTransparency = value and 0 or 1 }, FAST)
+				else
+					chk.ImageTransparency = value and 0 or 1
+					sc.Scale = 1
+				end
+			end
 			paintBg(false)
 			paintIcon(false)
-		end)
-		on(box.MouseButton1Down, function() tween(sc, { Scale = 0.8 }, FAST) end)
-		on(box.MouseButton1Up, function() tween(sc, { Scale = 1 }, FAST) end)
-		local cb = { box = box, icon = chk }
-		function cb.get() return value end
-		function cb.set(v, animate)
-			value = v == true
-			paintBg(animate ~= false)
-			paintIcon(animate ~= false)
+			addPainter(box, function()
+				paintBg(false)
+				paintIcon(false)
+			end)
+			on(box.MouseButton1Down, function() tween(sc, { Scale = 0.8 }, FAST) end)
+			on(box.MouseButton1Up, function() tween(sc, { Scale = 1 }, FAST) end)
+			local cb = { box = box, icon = chk }
+			function cb.get() return value end
+			function cb.set(v, animate)
+				value = v == true
+				paintBg(animate ~= false)
+				paintIcon(animate ~= false)
+			end
+			function cb.toggle()
+				value = not value
+				paintBg(true)
+				paintIcon(true)
+				if onToggle then onToggle(value) end
+				return value
+			end
+			if onToggle then
+				on(box.Activated, function() cb.toggle() end)
+			end
+			return cb
 		end
-		function cb.toggle()
-			value = not value
-			paintBg(true)
-			paintIcon(true)
-			if onToggle then onToggle(value) end
-			return value
-		end
-		if onToggle then
-			on(box.Activated, function() cb.toggle() end)
-		end
-		return cb
-	end
 
-	-- ===================== checkbox / toggle =====================
-	local function createCheck(card, id, name, o)
-		local outer, inner = rowBase(card, ROW)
-		local nameLabel, descLabel = textBlock(inner, name, o.Description, CHK + 10)
-		local cb = makeCheck(inner, o.Default == true, nil)
-		if id then
-			register(id, "bool", { name = name, get = cb.get, set = function(v) cb.set(v == true, true) end })
-		end
-		local ctrl = { f = outer, inner = inner, nameLabel = nameLabel, descLabel = descLabel }
-		finishCtrl(ctrl, card, name, o.Description, o)
-		on(cb.box.Activated, function()
-			cb.toggle()
-			if id then logFlag(id) end
-			if elementNotify then notify(name, cb.get() and "Enabled" or "Disabled", "info", false) end
-		end)
-		return ctrl
-	end
-
-	local function createToggle(card, id, name, o)
-		if o.Type == "Checkbox" or o.Type == "CheckBox" then
-			return createCheck(card, id, name, o)
-		end
-		local outer, inner = rowBase(card, ROW)
-		local nameLabel, descLabel = textBlock(inner, name, o.Description, SW_W + 10)
-		local sw = new("TextButton", { Size = UDim2.fromOffset(SW_W, SW_H), AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, 0, 0.5, 0), BackgroundColor3 = C.track, Parent = inner })
-		corner(sw, SW_H / 2)
-		local swStroke = stroke(sw, C.line)
-		local knob = new("Frame", { Size = UDim2.fromOffset(KNOB, KNOB), AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, 3, 0.5, 0), BackgroundColor3 = C.white, Parent = sw })
-		corner(knob, KNOB / 2)
-		local value = o.Default == true
-		local function paint(animate)
-			local dur = animate and DUR or 0.01
-			tween(knob, { Position = UDim2.new(0, value and (SW_W - KNOB - 3) or 3, 0.5, 0), BackgroundColor3 = value and C.bg or C.mid }, dur)
-			tween(sw, { BackgroundColor3 = value and C.white or C.track }, dur)
-			tween(swStroke, { Transparency = value and 1 or 0, Color = C.line }, dur)
-		end
-		paint(false)
-		addPainter(sw, function() paint(false) end)
-		if id then
-			register(id, "bool", { name = name, get = function() return value end, set = function(v) value = v == true paint(true) end })
-		end
-		local ctrl = { f = outer, inner = inner, nameLabel = nameLabel, descLabel = descLabel }
-		finishCtrl(ctrl, card, name, o.Description, o)
-		on(sw.Activated, function()
-			value = not value
-			paint(true)
-			if id then logFlag(id) end
-			if elementNotify then notify(name, value and "Enabled" or "Disabled", "info", false) end
-		end)
-		return ctrl
-	end
-
-	-- ===================== slider =====================
-	local function createSlider(card, id, name, o)
-		local hasDesc = o.Description ~= nil and o.Description ~= ""
-		local trackY = hasDesc and (TOUCH and 44 or 34) or (TOUCH and 34 or 23)
-		local rowH = trackY + (TOUCH and 16 or 13)
-		local outer, inner = rowBase(card, rowH)
-		local nameLabel, descLabel = textBlock(inner, name, o.Description, 64)
-		local min, max = tonumber(o.Min) or 0, tonumber(o.Max) or 100
-		if min > max then min, max = max, min end
-		local inc = tonumber(o.Increment) or 1
-		if inc <= 0 then inc = (max > min) and (max - min) / 100 or 1 end
-		local decimals = 0
-		local step = inc
-		while decimals < 6 and math.abs(step - math.floor(step + 0.5)) > 1e-6 do
-			step *= 10
-			decimals += 1
-		end
-		local function clampStep(v)
-			v = math.clamp(v, min, max)
-			local steps = math.floor((v - min) / inc + 0.5)
-			v = min + steps * inc
-			if decimals > 0 then v = tonumber(string.format("%." .. decimals .. "f", v)) or v end
-			return math.clamp(v, min, max)
-		end
-		local function fmt(v)
-			if o.Format then return tostring(o.Format(v)) end
-			if decimals == 0 then return tostring(math.floor(v + 0.5)) end
-			return tostring(tonumber(string.format("%." .. decimals .. "f", v)) or v)
-		end
-		local value = clampStep(tonumber(o.Default) or min)
-
-		local valueBox = new("TextBox", { AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, 0, 0, -1), Size = UDim2.fromOffset(54, 18), ZIndex = 5, TextSize = 13, FontFace = font(SEMI), TextColor3 = C.white, BackgroundColor3 = C.ctl, BackgroundTransparency = 1, TextXAlignment = Enum.TextXAlignment.Right, ClearTextOnFocus = false, Parent = inner })
-		corner(valueBox, 4)
-		local track = new("Frame", { Position = UDim2.fromOffset(0, trackY - 2), Size = UDim2.new(1, 0, 0, 4), BackgroundColor3 = C.track, Parent = inner })
-		corner(track, 2)
-		local fill = new("Frame", { Size = UDim2.fromScale(0, 1), BackgroundColor3 = C.white, Parent = track })
-		corner(fill, 2)
-		local thumb = new("Frame", { Size = UDim2.fromOffset(TOUCH and 16 or 12, TOUCH and 16 or 12), AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0, 0.5), BackgroundColor3 = C.white, Parent = track })
-		corner(thumb, TOUCH and 8 or 6)
-		local padHit = TOUCH and 8 or 5
-		local hit = new("TextButton", { Position = UDim2.new(0, -padHit, 0, trackY - (TOUCH and 15 or 10)), Size = UDim2.new(1, padHit * 2, 0, TOUCH and 30 or 20), ZIndex = 3, Parent = inner })
-		local editing = false
-		local function ratio(v) return (max > min) and math.clamp((v - min) / (max - min), 0, 1) or 0 end
-		local function paint()
-			local r = ratio(value)
-			fill.Size = UDim2.fromScale(r, 1)
-			thumb.Position = UDim2.fromScale(r, 0.5)
-			if not editing then valueBox.Text = fmt(value) end
-		end
-		paint()
-		addPainter(inner, function()
-			track.BackgroundColor3 = C.track
-			fill.BackgroundColor3 = C.white
-			thumb.BackgroundColor3 = C.white
-			valueBox.TextColor3 = editing and C.white or C.light
-			valueBox.BackgroundColor3 = C.ctl
-		end)
-		if id then
-			register(id, "number", {
-				name = name,
-				get = function() return value end,
-				set = function(v)
-					value = clampStep(tonumber(v) or value)
-					paint()
-				end,
-			})
-		end
-		local lastLog = 0
-		local function commitLog(force)
-			local now = os.clock()
-			if force or now - lastLog > 0.1 then
-				lastLog = now
+		-- ===================== checkbox / toggle =====================
+		local function createCheck(card, id, name, o)
+			local outer, inner = rowBase(card, ROW)
+			local nameLabel, descLabel = textBlock(inner, name, o.Description, CHK + 10)
+			local cb = makeCheck(inner, o.Default == true, nil)
+			if id then
+				register(id, "bool", { name = name, get = cb.get, set = function(v) cb.set(v == true, true) end })
+			end
+			local ctrl = { f = outer, inner = inner, nameLabel = nameLabel, descLabel = descLabel }
+			finishCtrl(ctrl, card, name, o.Description, o)
+			on(cb.box.Activated, function()
+				cb.toggle()
 				if id then logFlag(id) end
-			end
-		end
-		local function setFromX(x, first)
-			local abs, w = track.AbsolutePosition.X, math.max(1, track.AbsoluteSize.X)
-			local r = math.clamp((x - abs) / w, 0, 1)
-			local nv = clampStep(min + r * (max - min))
-			if nv ~= value then
-				value = nv
-				paint()
-				if first then
-					lastLog = os.clock()
-					if id then logFlag(id) end
-				else
-					commitLog(false)
-				end
-			end
-		end
-		on(hit.InputBegan, function(i)
-			if not isPress(i) then return end
-			local sf = scrollParent(inner)
-			if sf then sf.ScrollingEnabled = false end
-			setFromX(i.Position.X, true)
-			startCapture(function(m)
-				setFromX(m.X, false)
-			end, function()
-				if sf and sf.Parent then sf.ScrollingEnabled = true end
-				commitLog(true)
+				if elementNotify then notify(name, cb.get() and "Enabled" or "Disabled", "info", false) end
 			end)
-		end)
-		on(valueBox.Focused, function()
-			editing = true
-			valueBox.BackgroundTransparency = 0
-			valueBox.TextColor3 = C.white
-		end)
-		on(valueBox.FocusLost, function()
-			editing = false
-			valueBox.BackgroundTransparency = 1
-			local n = tonumber(valueBox.Text)
-			if n then
-				value = clampStep(n)
-				paint()
-				commitLog(true)
-			end
-			valueBox.Text = fmt(value)
-			valueBox.TextColor3 = C.light
-		end)
-		local ctrl = {
-			f = outer, inner = inner, nameLabel = nameLabel, descLabel = descLabel,
-			methods = {
-				SetMin = function(self, v)
-					min = tonumber(v) or min
-					if min > max then min = max end
-					if inc <= 0 then inc = 1 end
-					value = clampStep(value)
-					paint()
-				end,
-				SetMax = function(self, v)
-					max = tonumber(v) or max
-					if max < min then max = min end
-					value = clampStep(value)
-					paint()
-				end,
-				SetValue = function(self, v, fire)
-					value = clampStep(tonumber(v) or value)
-					paint()
-					if fire ~= false then commitLog(true) else if id then flags[id].last = rawKey(flags[id]) end end
-				end,
-			},
-		}
-		finishCtrl(ctrl, card, name, o.Description, o)
-		return ctrl
-	end
-
-	-- ===================== button =====================
-	local function createButton(card, id, name, o)
-		local hasDesc = o.Description ~= nil and o.Description ~= ""
-		local btnText = (o.Text ~= nil and tostring(o.Text) ~= "") and tostring(o.Text) or name
-		local outer = new("Frame", { Size = UDim2.new(1, 0, 0, BTN_H + (hasDesc and 17 or 0)), BackgroundTransparency = 1, Parent = card.body })
-		local btn = new("TextButton", { Size = UDim2.new(1, 0, 0, BTN_H), BackgroundColor3 = C.ctl, Parent = outer })
-		corner(btn, 7)
-		local btnStroke = stroke(btn, C.line)
-		pressable(btn, "ctl", "hover")
-		local btnLabel = label(btn, btnText, 13, C.white, SEMI, { Size = UDim2.fromScale(1, 1), TextXAlignment = Enum.TextXAlignment.Center })
-		local descLabel
-		if hasDesc then
-			descLabel = label(outer, o.Description, 11, C.mid, nil, { Position = UDim2.fromOffset(0, BTN_H + 2), Size = UDim2.new(1, 0, 0, 14), TextXAlignment = Enum.TextXAlignment.Center })
-		end
-		addPainter(outer, function()
-			btnLabel.TextColor3 = C.white
-			btnStroke.Color = C.line
-			if descLabel then descLabel.TextColor3 = C.mid end
-		end)
-		on(btn.Activated, function()
-			if o.Confirm then
-				local ok = o.Confirm == true and true or false
-				if ok then
-					Window:Dialog({
-						Title = o.ConfirmTitle or name,
-						Content = o.ConfirmText or "Are you sure you want to continue?",
-						Icon = o.Icon,
-						Buttons = {
-							{ Name = "Cancel", Variant = "Secondary" },
-							{ Name = o.ConfirmLabel or "Confirm", Variant = "Primary", Callback = function() fork(o.Callback) end },
-						},
-					})
-				end
-			elseif o.Callback then
-				fork(o.Callback)
-			end
-		end)
-		local ctrl = { f = outer, inner = outer, nameLabel = btnLabel, descLabel = descLabel }
-		ctrl.item = addItem(card, { widget = outer, label = btnLabel, text = (btnText .. " " .. name .. " " .. (o.Description or "") .. " " .. (o.SearchTags and table.concat(o.SearchTags, " ") or "")):lower() })
-		return ctrl
-	end
-
-	-- ===================== dropdown =====================
-	local function normalizeOptions(list_, values)
-		local out = {}
-		list_ = type(list_) == "table" and list_ or {}
-		for i, item in list_ do
-			if type(item) == "table" then
-				local l = item.Name
-				if l == nil then l = item.Title end
-				if l == nil then l = item.Label end
-				if l == nil then l = item.label end
-				local v = item.Value
-				if v == nil then v = item.value end
-				if l == nil then l = v end
-				if v == nil then v = l end
-				out[#out + 1] = { label = tostring(l), value = v }
-			else
-				local v = values and values[i]
-				if v == nil then v = item end
-				out[#out + 1] = { label = tostring(item), value = v }
-			end
-		end
-		return out
-	end
-
-	local function createDropdown(card, id, name, o)
-		local multi = o.Multi == true
-		local searchable = o.Searchable == true
-		local outer, inner = rowBase(card, ROW)
-		local nameLabel, descLabel = textBlock(inner, name, o.Description, DD_W + 10)
-		local ddBtn = new("TextButton", { Size = UDim2.fromOffset(DD_W, DD_H), AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, 0, 0.5, 0), BackgroundColor3 = C.ctl, Parent = inner })
-		corner(ddBtn, 7)
-		local ddStroke = stroke(ddBtn, C.line)
-		pressable(ddBtn, "ctl", "hover")
-		local btnText = label(ddBtn, "", 12, C.mid, nil, { Position = UDim2.fromOffset(10, 0), Size = UDim2.new(1, -30, 1, 0) })
-		local arrow = icon("chevron", 13, C.iconDim, ddBtn, { AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -9, 0.5, 0) })
-		local popupW = math.max(DD_W, 170)
-		local popup = Popup(ddBtn, popupW, 80, nil)
-		local PADP = 6
-		local shell = new("Frame", { Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, ZIndex = 4, Parent = popup.panel })
-		local searchWrap = new("Frame", { Position = UDim2.fromOffset(PADP, PADP), Size = UDim2.new(1, -PADP * 2, 0, TOUCH and 30 or 24), BackgroundColor3 = C.ctl, ClipsDescendants = true, ZIndex = 4, Parent = shell })
-		corner(searchWrap, 6)
-		local searchWrapStroke = stroke(searchWrap, C.line)
-		local searchField = TextInput(searchWrap, "Search...", 12, { Position = UDim2.fromOffset(8, 0), Size = UDim2.new(1, -16, 1, 0) })
-		local listWrap = new("Frame", { BackgroundTransparency = 1, ZIndex = 4, Parent = shell })
-		local listSf = scrollArea(listWrap, { ZIndex = 4 })
-		local rowsHolder = new("Frame", { Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, BackgroundTransparency = 1, Parent = listSf })
-		list(rowsHolder, 0)
-		local emptyLabel = label(shell, "No options", 12, C.mid, nil, { Size = UDim2.new(1, 0, 0, 36), TextXAlignment = Enum.TextXAlignment.Center, TextYAlignment = Enum.TextYAlignment.Center, ZIndex = 5, Visible = false })
-		addPainter(searchWrap, function() searchWrap.BackgroundColor3 = C.ctl end)
-		addPainter(searchWrapStroke, function() searchWrapStroke.Color = C.line end)
-		addPainter(emptyLabel, function() emptyLabel.TextColor3 = C.mid end)
-		addPainter(ddBtn, function()
-			ddStroke.Color = C.line
-			if openPopup ~= popup then arrow.ImageColor3 = C.iconDim end
-		end)
-
-		local opts = normalizeOptions(o.Options, o.Values)
-		local selected = {}
-		local placeholderText = tostring(o.Placeholder or "Select...")
-		local btnHasSel = false
-
-		local function setInternal(v)
-			selected = {}
-			if multi then
-				if type(v) ~= "table" then v = v ~= nil and { v } or {} end
-				for _, val in v do
-					for i, op in opts do
-						if op.value == val or op.label == val or tostring(op.value) == tostring(val) or tostring(op.label) == tostring(val) then
-							selected[i] = true
-							break
-						end
-					end
-				end
-			else
-				if type(v) == "table" then v = v[1] end
-				if v ~= nil then
-					for i, op in opts do
-						if op.value == v or op.label == v or tostring(op.value) == tostring(v) or tostring(op.label) == tostring(v) then
-							selected[i] = true
-							break
-						end
-					end
-				end
-			end
-		end
-		local function getCurrent()
-			if multi then
-				local out = {}
-				for i, op in opts do
-					if selected[i] then out[#out + 1] = op.value end
-				end
-				return out
-			end
-			for i, op in opts do
-				if selected[i] then return op.value end
-			end
-			return nil
-		end
-		local function updateBtn()
-			local txt, count = nil, 0
-			if multi then
-				local parts = {}
-				for i, op in opts do
-					if selected[i] then
-						parts[#parts + 1] = tostring(op.label)
-						count += 1
-					end
-				end
-				txt = count > 0 and table.concat(parts, ", ") or placeholderText
-			else
-				for i, op in opts do
-					if selected[i] then
-						txt = tostring(op.label)
-						count = 1
-						break
-					end
-				end
-				if not txt then txt = placeholderText end
-			end
-			btnHasSel = count > 0
-			btnText.Text = txt
-			btnText.TextColor3 = btnHasSel and C.white or C.mid
-		end
-		setInternal(o.Default)
-		updateBtn()
-
-		local query = ""
-		local function layoutPopup(vis, total)
-			local y = PADP
-			if searchable then
-				searchWrap.Visible = true
-				searchWrap.Position = UDim2.fromOffset(PADP, y)
-				y += (TOUCH and 30 or 24) + 4
-			else
-				searchWrap.Visible = false
-			end
-			local listH = total == 0 and 36 or math.max(POP_ROW, vis * POP_ROW)
-			listWrap.Position = UDim2.fromOffset(PADP, y)
-			listWrap.Size = UDim2.new(1, -(PADP * 2 + 6), 0, listH)
-			emptyLabel.Visible = total == 0
-			emptyLabel.Position = UDim2.fromOffset(PADP, y)
-			popup.resize(y + listH + PADP)
+			return ctrl
 		end
 
-		local function refreshPopup()
-			for _, c in rowsHolder:GetChildren() do
-				if c:IsA("GuiObject") then c:Destroy() end
+		local function createToggle(card, id, name, o)
+			if o.Type == "Checkbox" or o.Type == "CheckBox" then
+				return createCheck(card, id, name, o)
 			end
-			listSf.CanvasPosition = Vector2.new(0, 0)
-			local q = query:lower()
-			local filtered = {}
-			for i, op in opts do
-				if q == "" or tostring(op.label):lower():find(q, 1, true) then filtered[#filtered + 1] = i end
+			local outer, inner = rowBase(card, ROW)
+			local nameLabel, descLabel = textBlock(inner, name, o.Description, SW_W + 10)
+			local sw = new("TextButton", { Size = UDim2.fromOffset(SW_W, SW_H), AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, 0, 0.5, 0), BackgroundColor3 = C.track, Parent = inner })
+			corner(sw, SW_H / 2)
+			local swStroke = stroke(sw, C.line)
+			local knob = new("Frame", { Size = UDim2.fromOffset(KNOB, KNOB), AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, 3, 0.5, 0), BackgroundColor3 = C.white, Parent = sw })
+			corner(knob, KNOB / 2)
+			local value = o.Default == true
+			local function paint(animate)
+				local dur = animate and DUR or 0.01
+				tween(knob, { Position = UDim2.new(0, value and (SW_W - KNOB - 3) or 3, 0.5, 0), BackgroundColor3 = value and C.bg or C.mid }, dur)
+				tween(sw, { BackgroundColor3 = value and C.white or C.track }, dur)
+				tween(swStroke, { Transparency = value and 1 or 0, Color = C.line }, dur)
 			end
-			local maxVis = math.max(1, math.floor(o.MaxVisible or math.floor(POP_MAX / POP_ROW)))
-			local n = 0
-			for _, idx in filtered do
-				n += 1
-				local op = opts[idx]
-				local row = new("TextButton", { Size = UDim2.new(1, 0, 0, POP_ROW), BackgroundColor3 = C.hover, BackgroundTransparency = 1, LayoutOrder = n, Parent = rowsHolder })
-				corner(row, 6)
-				pressable(row, nil, "hover")
-				label(row, tostring(op.label), 12, C.white, nil, { Position = UDim2.fromOffset(8, 0), Size = UDim2.new(1, -40, 1, 0) })
-				if multi then
-					local chk = makeCheck(row, selected[idx] == true, nil, 18)
-					chk.box.AnchorPoint = Vector2.new(0, 0.5)
-					chk.box.Position = UDim2.new(1, -26, 0.5, 0)
-					corner(chk.box, 4)
-					chk.icon.Size = UDim2.fromOffset(12, 12)
-					on(row.Activated, function()
-						local nv = not (selected[idx] == true)
-						selected[idx] = nv or nil
-						chk.set(nv, true)
-						updateBtn()
-						if id then logFlag(id) end
-						if elementNotify then notify(name, nv and (tostring(op.label) .. " selected") or (tostring(op.label) .. " unselected"), "info", false) end
-					end)
-				else
-					local check = icon("check", 14, C.white, row, { AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -10, 0.5, 0), ImageTransparency = selected[idx] and 0 or 1 })
-					on(row.Activated, function()
-						selected = { [idx] = true }
-						updateBtn()
-						if id then logFlag(id) end
-						if elementNotify then notify(name, tostring(op.label), "info", false) end
-						closePopup()
-					end)
-				end
+			paint(false)
+			addPainter(sw, function() paint(false) end)
+			if id then
+				register(id, "bool", { name = name, get = function() return value end, set = function(v) value = v == true paint(true) end })
 			end
-			local vis = math.min(#filtered, maxVis)
-			layoutPopup(vis, #filtered)
-		end
-
-		popup.onOpen = function(open)
-			tween(arrow, { Rotation = open and 180 or 0 }, FAST)
-			arrow.ImageColor3 = open and C.white or C.iconDim
-			if open then
-				query = ""
-				searchField.Text = ""
-				refreshPopup()
-			end
-		end
-		on(ddBtn.Activated, function() popup.toggle() end)
-		on(searchField:GetPropertyChangedSignal("Text"), function()
-			query = searchField.Text
-			if openPopup == popup then refreshPopup() end
-		end)
-
-		if id then
-			register(id, "list", {
-				name = name, multi = multi,
-				get = function()
-					if multi then return getCurrent() end
-					local v = getCurrent()
-					return v ~= nil and { v } or {}
-				end,
-				set = function(v)
-					setInternal(v)
-					updateBtn()
-					if openPopup == popup then refreshPopup() end
-				end,
-			})
-		end
-
-		local function applyOptions(newList, newValues)
-			local prev = {}
-			for i, op in opts do
-				if selected[i] then prev[#prev + 1] = op.value end
-			end
-			opts = normalizeOptions(newList, newValues)
-			selected = {}
-			if multi then setInternal(prev) else setInternal(prev[1]) end
-			updateBtn()
-			if openPopup == popup then refreshPopup() end
-		end
-		local function refreshPopupIfOpen()
-			if openPopup == popup then refreshPopup() end
-		end
-		local ctrl = {
-			f = outer, inner = inner, nameLabel = nameLabel, descLabel = descLabel,
-			methods = {
-				SetOptions = function(self, list_, vals) applyOptions(list_, vals) end,
-				Refresh = function(self)
-					updateBtn()
-					refreshPopupIfOpen()
-				end,
-				Select = function(self, v)
-					if multi then
-						if type(v) ~= "table" then v = { v } end
-						local merged = {}
-						for i, op in opts do
-							if selected[i] or table.find(v, op.value) or table.find(v, op.label) then merged[#merged + 1] = op.value end
-						end
-						setInternal(merged)
-					else
-						if type(v) == "table" then v = v[1] end
-						setInternal(v)
-					end
-					updateBtn()
-					refreshPopupIfOpen()
-				end,
-				Clear = function(self)
-					selected = {}
-					updateBtn()
-					refreshPopupIfOpen()
-				end,
-				GetSelected = function(self) return getCurrent() end,
-			},
-		}
-		local labels = {}
-		for i, op in opts do labels[i] = op.label end
-		finishCtrl(ctrl, card, name, o.Description, o, table.concat(labels, " "))
-		return ctrl
-	end
-
-	-- ===================== color picker =====================
-	local PRESETS = {
-		Color3.fromRGB(255, 255, 255), Color3.fromRGB(161, 161, 170), Color3.fromRGB(24, 24, 27),
-		Color3.fromRGB(239, 68, 68), Color3.fromRGB(249, 115, 22), Color3.fromRGB(234, 179, 8),
-		Color3.fromRGB(34, 197, 94), Color3.fromRGB(20, 184, 166), Color3.fromRGB(14, 165, 233),
-		Color3.fromRGB(59, 130, 246), Color3.fromRGB(99, 102, 241), Color3.fromRGB(168, 85, 247),
-	}
-
-	local function createColorPicker(card, id, name, o)
-		local outer, inner = rowBase(card, ROW)
-		local nameLabel, descLabel = textBlock(inner, name, o.Description, DD_W + 10)
-		local btn = new("TextButton", { Size = UDim2.fromOffset(DD_W, DD_H), AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, 0, 0.5, 0), BackgroundColor3 = C.ctl, Parent = inner })
-		corner(btn, 7)
-		local btnStroke = stroke(btn, C.line)
-		pressable(btn, "ctl", "hover")
-		local sw = new("Frame", { Size = UDim2.fromOffset(DD_H - 10, DD_H - 10), AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, 5, 0.5, 0), BackgroundColor3 = PURE_WHITE, ZIndex = 2, Parent = btn })
-		corner(sw, 5)
-		local swStroke = stroke(sw, C.line)
-		local btnText = label(btn, "#FFFFFF", 12, C.white, nil, { Position = UDim2.fromOffset(DD_H, 0), Size = UDim2.new(1, -(DD_H + 6), 1, 0) })
-
-		local PW = 220
-		local PT = 10
-		local INNERW = PW - PT * 2
-		local svY, svH = 10, 108
-		local hueY = svY + svH + 10
-		local trY = hueY + 22
-		local preY = trY + 22
-		local footY = preY + 42
-		local popH = footY + 26 + 10
-		local popup = Popup(btn, PW, popH, nil)
-		local shell = new("Frame", { Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, ZIndex = 4, Parent = popup.panel })
-
-		local svArea = new("Frame", { Position = UDim2.fromOffset(PT, svY), Size = UDim2.fromOffset(INNERW, svH), BackgroundColor3 = Color3.fromHSV(0, 1, 1), ClipsDescendants = true, ZIndex = 4, Parent = shell })
-		corner(svArea, 7)
-		local svWhite = new("Frame", { Size = UDim2.fromScale(1, 1), BackgroundColor3 = PURE_WHITE, ZIndex = 5, Parent = svArea })
-		new("UIGradient", { Color = ColorSequence.new(PURE_WHITE), Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0), NumberSequenceKeypoint.new(1, 1) }), Parent = svWhite })
-		local svBlack = new("Frame", { Size = UDim2.fromScale(1, 1), BackgroundColor3 = PURE_BLACK, ZIndex = 6, Parent = svArea })
-		new("UIGradient", { Color = ColorSequence.new(PURE_BLACK), Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(1, 0) }), Rotation = 90, Parent = svBlack })
-		local svCursor = new("Frame", { Size = UDim2.fromOffset(14, 14), AnchorPoint = Vector2.new(0.5, 0.5), BackgroundColor3 = PURE_WHITE, ZIndex = 8, Parent = svArea })
-		corner(svCursor, 7)
-		stroke(svCursor, PURE_BLACK, 1.5)
-		local svHit = new("TextButton", { Size = UDim2.fromScale(1, 1), ZIndex = 9, Parent = svArea })
-
-		local hueBar = new("Frame", { Position = UDim2.fromOffset(PT, hueY), Size = UDim2.fromOffset(INNERW, 12), BackgroundColor3 = PURE_WHITE, ZIndex = 4, Parent = shell })
-		corner(hueBar, 6)
-		new("UIGradient", {
-			Color = ColorSequence.new({
-				ColorSequenceKeypoint.new(0, Color3.fromHSV(0, 1, 1)),
-				ColorSequenceKeypoint.new(1 / 6, Color3.fromHSV(1 / 6, 1, 1)),
-				ColorSequenceKeypoint.new(2 / 6, Color3.fromHSV(2 / 6, 1, 1)),
-				ColorSequenceKeypoint.new(3 / 6, Color3.fromHSV(3 / 6, 1, 1)),
-				ColorSequenceKeypoint.new(4 / 6, Color3.fromHSV(4 / 6, 1, 1)),
-				ColorSequenceKeypoint.new(5 / 6, Color3.fromHSV(5 / 6, 1, 1)),
-				ColorSequenceKeypoint.new(1, Color3.fromHSV(0, 1, 1)),
-			}),
-			Parent = hueBar,
-		})
-		local hueKnob = new("Frame", { Size = UDim2.fromOffset(6, 18), AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0, 0.5), BackgroundColor3 = PURE_WHITE, ZIndex = 6, Parent = hueBar })
-		corner(hueKnob, 3)
-		stroke(hueKnob, PURE_BLACK, 1)
-		local hueHit = new("TextButton", { Position = UDim2.new(0, -6, 0, -5), Size = UDim2.new(1, 12, 0, 22), ZIndex = 8, Parent = hueBar })
-
-		local trBar = new("Frame", { Position = UDim2.fromOffset(PT, trY), Size = UDim2.fromOffset(INNERW, 12), ZIndex = 4, ClipsDescendants = true, Parent = shell })
-		corner(trBar, 6)
-		local cell = 6
-		local nCells = math.ceil(INNERW / cell)
-		for r = 0, 1 do
-			for c = 0, nCells - 1 do
-				new("Frame", { Position = UDim2.fromOffset(c * cell, r * 6), Size = UDim2.fromOffset(cell, 6), BackgroundColor3 = ((r + c) % 2 == 0) and hex("d4d4d8") or hex("71717a"), ZIndex = 4, Parent = trBar })
-			end
-		end
-		local trFill = new("Frame", { Size = UDim2.fromScale(1, 1), BackgroundColor3 = PURE_WHITE, ZIndex = 5, Parent = trBar })
-		new("UIGradient", { Color = ColorSequence.new(PURE_WHITE), Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0), NumberSequenceKeypoint.new(1, 1) }), Parent = trFill })
-		local trKnob = new("Frame", { Size = UDim2.fromOffset(6, 18), AnchorPoint = Vector2.new(0.5, 0.5), BackgroundColor3 = PURE_WHITE, ZIndex = 6, Parent = shell })
-		corner(trKnob, 3)
-		stroke(trKnob, PURE_BLACK, 1)
-		local trHit = new("TextButton", { Position = UDim2.fromOffset(PT, trY - 5), Size = UDim2.fromOffset(INNERW, 22), ZIndex = 8, Parent = shell })
-
-		local preGrid = new("Frame", { Position = UDim2.fromOffset(PT, preY), Size = UDim2.fromOffset(INNERW, 38), ZIndex = 4, Parent = shell })
-		new("UIGridLayout", { CellSize = UDim2.fromOffset(16, 16), CellPadding = UDim2.fromOffset(4, 4), SortOrder = Enum.SortOrder.LayoutOrder, Parent = preGrid })
-
-		local hexBox = new("TextBox", { Position = UDim2.fromOffset(PT, footY), Size = UDim2.fromOffset(INNERW - 62, 26), ZIndex = 4, TextSize = 12, FontFace = mono(), TextColor3 = C.white, BackgroundColor3 = C.ctl, TextXAlignment = Enum.TextXAlignment.Left, ClearTextOnFocus = false, Parent = shell })
-		corner(hexBox, 6)
-		local hexStroke = stroke(hexBox, C.line)
-		pad(hexBox, 8, 0, 8, 0)
-		local copyBtn = new("TextButton", { Position = UDim2.fromOffset(PT + INNERW - 56, footY), Size = UDim2.fromOffset(56, 26), ZIndex = 4, BackgroundColor3 = C.ctl, Parent = shell })
-		corner(copyBtn, 6)
-		local copyStroke = stroke(copyBtn, C.line)
-		local copyLabel = label(copyBtn, "Copy", 12, C.white, SEMI, { Size = UDim2.fromScale(1, 1), TextXAlignment = Enum.TextXAlignment.Center })
-
-		local hue, sat, val, alpha = 0, 0, 0, 0
-		local editingHex = false
-		local function currentColor() return Color3.fromHSV(hue, sat, val) end
-		local function hexStr() return currentColor():ToHex() end
-		local function apply(silent)
-			local color = currentColor()
-			svArea.BackgroundColor3 = Color3.fromHSV(hue, 1, 1)
-			svCursor.Position = UDim2.fromScale(sat, 1 - val)
-			hueKnob.Position = UDim2.fromScale(hue, 0.5)
-			trFill.BackgroundColor3 = color
-			trKnob.Position = UDim2.fromOffset(PT + alpha * INNERW, trY + 6)
-			sw.BackgroundColor3 = color
-			sw.BackgroundTransparency = alpha
-			btnText.Text = "#" .. hexStr()
-			if not editingHex then hexBox.Text = "#" .. hexStr() end
-			if not silent and id then logFlag(id) end
-		end
-
-		local defColor, defAlpha
-		local d = o.Default
-		if typeof(d) == "Color3" then
-			defColor = d
-		elseif type(d) == "string" then
-			local ok, c = pcall(Color3.fromHex, d)
-			if ok then defColor = c end
-		elseif type(d) == "table" then
-			local c = d.Color or d.Color3 or d.color
-			if typeof(c) == "Color3" then defColor = c end
-			defAlpha = tonumber(d.Transparency or d.transparency or d.Alpha)
-		end
-		defColor = defColor or Color3.fromRGB(255, 255, 255)
-		defAlpha = defAlpha ~= nil and defAlpha or tonumber(o.DefaultTransparency) or 0
-		hue, sat, val = defColor:ToHSV()
-		alpha = math.clamp(defAlpha, 0, 1)
-
-		for i, c in PRESETS do
-			local b = new("TextButton", { Size = UDim2.fromOffset(16, 16), BackgroundColor3 = c, LayoutOrder = i, ZIndex = 4, Parent = preGrid })
-			corner(b, 8)
-			local st = stroke(b, PURE_WHITE, 1)
-			st.Transparency = 0.75
-			on(b.Activated, function()
-				hue, sat, val = c:ToHSV()
-				alpha = 0
-				apply(false)
+			local ctrl = { f = outer, inner = inner, nameLabel = nameLabel, descLabel = descLabel }
+			finishCtrl(ctrl, card, name, o.Description, o)
+			on(sw.Activated, function()
+				value = not value
+				paint(true)
+				if id then logFlag(id) end
+				if elementNotify then notify(name, value and "Enabled" or "Disabled", "info", false) end
 			end)
+			return ctrl
 		end
 
-		local function svFrom(x, y)
-			local ap, sz = svArea.AbsolutePosition, svArea.AbsoluteSize
-			sat = math.clamp((x - ap.X) / math.max(1, sz.X), 0, 1)
-			val = math.clamp(1 - (y - ap.Y) / math.max(1, sz.Y), 0, 1)
-			apply(false)
-		end
-		on(svHit.InputBegan, function(i)
-			if not isPress(i) then return end
-			svFrom(i.Position.X, i.Position.Y)
-			startCapture(function(m) svFrom(m.X, m.Y) end)
-		end)
-		on(hueHit.InputBegan, function(i)
-			if not isPress(i) then return end
-			local function upd(x)
-				local ap, sz = hueBar.AbsolutePosition, hueBar.AbsoluteSize
-				hue = math.clamp((x - ap.X) / math.max(1, sz.X), 0, 1) % 1
-				apply(false)
+		-- ===================== slider =====================
+		local function createSlider(card, id, name, o)
+			local hasDesc = o.Description ~= nil and o.Description ~= ""
+			local trackY = hasDesc and (TOUCH and 44 or 34) or (TOUCH and 34 or 23)
+			local rowH = trackY + (TOUCH and 16 or 13)
+			local outer, inner = rowBase(card, rowH)
+			local nameLabel, descLabel = textBlock(inner, name, o.Description, 64)
+			local min, max = tonumber(o.Min) or 0, tonumber(o.Max) or 100
+			if min > max then min, max = max, min end
+			local inc = tonumber(o.Increment) or 1
+			if inc <= 0 then inc = (max > min) and (max - min) / 100 or 1 end
+			local decimals = 0
+			local step = inc
+			while decimals < 6 and math.abs(step - math.floor(step + 0.5)) > 1e-6 do
+				step *= 10
+				decimals += 1
 			end
-			upd(i.Position.X)
-			startCapture(function(m) upd(m.X) end)
-		end)
-		on(trHit.InputBegan, function(i)
-			if not isPress(i) then return end
-			local function upd(x)
-				local ap, sz = trHit.AbsolutePosition, trHit.AbsoluteSize
-				alpha = math.clamp((x - ap.X) / math.max(1, sz.X), 0, 1)
-				apply(false)
+			local function clampStep(v)
+				v = math.clamp(v, min, max)
+				local steps = math.floor((v - min) / inc + 0.5)
+				v = min + steps * inc
+				if decimals > 0 then v = tonumber(string.format("%." .. decimals .. "f", v)) or v end
+				return math.clamp(v, min, max)
 			end
-			upd(i.Position.X)
-			startCapture(function(m) upd(m.X) end)
-		end)
-		on(hexBox.Focused, function()
-			editingHex = true
-			hexBox.BackgroundTransparency = 0
-			hexBox.TextColor3 = C.white
-			hexBox.Text = "#" .. hexStr()
-		end)
-		on(hexBox.FocusLost, function()
-			editingHex = false
-			local raw = hexBox.Text:gsub("%s+", "")
-			if raw:sub(1, 1) ~= "#" then raw = "#" .. raw end
-			local ok, c = pcall(Color3.fromHex, raw)
-			if ok and typeof(c) == "Color3" then
-				hue, sat, val = c:ToHSV()
-				apply(false)
+			local function fmt(v)
+				if o.Format then return tostring(o.Format(v)) end
+				if decimals == 0 then return tostring(math.floor(v + 0.5)) end
+				return tostring(tonumber(string.format("%." .. decimals .. "f", v)) or v)
 			end
-			hexBox.Text = "#" .. hexStr()
-			hexBox.TextColor3 = C.white
-		end)
-		on(copyBtn.Activated, function()
-			local hx = "#" .. hexStr()
-			if setclipboard then
-				local ok = pcall(setclipboard, hx)
-				copyLabel.Text = ok and "Copied" or "Failed"
-			else
-				copyLabel.Text = "No clip"
-			end
-			task.delay(1.2, function()
-				if copyLabel.Parent then copyLabel.Text = "Copy" end
-			end)
-		end)
+			local value = clampStep(tonumber(o.Default) or min)
 
-		addPainter(btn, function()
-			btnStroke.Color = C.line
-			swStroke.Color = C.line
-			btnText.TextColor3 = C.white
-		end)
-		addPainter(hexBox, function()
-			hexBox.BackgroundColor3 = C.ctl
-			hexStroke.Color = C.line
-			hexBox.TextColor3 = C.white
-		end)
-		addPainter(copyBtn, function()
-			copyBtn.BackgroundColor3 = C.ctl
-			copyStroke.Color = C.line
-			copyLabel.TextColor3 = C.white
-		end)
-
-		if id then
-			register(id, "color", {
-				name = name,
-				get = function() return "#" .. hexStr() end,
-				key = function() return "#" .. hexStr() .. ":" .. string.format("%.2f", alpha) end,
-				extraGet = function() return alpha end,
-				set = function(v, extra)
-					local c, a
-					if typeof(v) == "Color3" then
-						c = v
-					elseif type(v) == "string" then
-						local hs, as_ = v:match("^(#[%x]+):([%d%.]+)$")
-						if hs then v, a = hs, tonumber(as_) end
-						local ok, res = pcall(Color3.fromHex, v)
-						if ok then c = res end
-					end
-					if c then hue, sat, val = c:ToHSV() end
-					if extra ~= nil then
-						alpha = math.clamp(tonumber(extra) or alpha, 0, 1)
-					elseif a ~= nil then
-						alpha = math.clamp(a, 0, 1)
-					end
-					apply(true)
-				end,
-			})
-		end
-		on(btn.Activated, function() popup.toggle() end)
-		apply(true)
-
-		local ctrl = {
-			f = outer, inner = inner, nameLabel = nameLabel, descLabel = descLabel,
-			methods = {
-				SetTransparency = function(self, t)
-					alpha = math.clamp(tonumber(t) or alpha, 0, 1)
-					apply(false)
-				end,
-				GetTransparency = function(self) return alpha end,
-				SetColor = function(self, c)
-					if typeof(c) == "Color3" then
-						hue, sat, val = c:ToHSV()
-						apply(false)
-					end
-				end,
-			},
-		}
-		finishCtrl(ctrl, card, name, o.Description, o)
-		return ctrl
-	end
-
-	-- ===================== input =====================
-	local function createInput(card, id, name, o)
-		local textarea = o.Type == "Textarea" or o.Type == "TextArea" or o.MultiLine == true
-		local value = o.Default ~= nil and tostring(o.Default) or ""
-		local placeholder = tostring(o.Placeholder or "")
-		local outer, inner, nameLabel, descLabel, tb
-		if textarea then
-			local hasDesc = o.Description and o.Description ~= ""
-			local boxY = hasDesc and (TOUCH and 40 or 32) or 22
-			local boxH = tonumber(o.Height) or (TOUCH and 84 or 68)
-			outer, inner = rowBase(card, boxY + boxH + 2)
-			nameLabel = label(inner, name, 13, C.white, SEMI, { Position = UDim2.fromOffset(0, ROW_NAME_Y), Size = UDim2.new(1, 0, 0, 17) })
-			if hasDesc then
-				descLabel = label(inner, o.Description, 11, C.mid, nil, { Position = UDim2.fromOffset(0, ROW_DESC_Y), Size = UDim2.new(1, 0, 0, 14) })
-			end
-			local box = new("Frame", { Position = UDim2.fromOffset(0, boxY), Size = UDim2.new(1, 0, 0, boxH), BackgroundColor3 = C.ctl, Parent = inner })
-			corner(box, 7)
-			local boxStroke = stroke(box, C.line)
-			tb = TextInput(box, placeholder, 12, { Position = UDim2.fromOffset(8, 7), Size = UDim2.new(1, -16, 1, -12), MultiLine = true }, o.MaxLength)
-			on(tb.Focused, function() tween(boxStroke, { Color = C.light }, FAST) end)
-			on(tb.FocusLost, function() tween(boxStroke, { Color = C.line }, FAST) end)
-			addPainter(inner, function()
-				nameLabel.TextColor3 = C.white
-				if descLabel then descLabel.TextColor3 = C.mid end
-				box.BackgroundColor3 = C.ctl
-				boxStroke.Color = C.line
-			end)
-		else
-			outer, inner = rowBase(card, ROW)
-			nameLabel, descLabel = textBlock(inner, name, o.Description, IN_W + 10)
-			local box = new("Frame", { Size = UDim2.fromOffset(IN_W, IN_H), AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, 0, 0.5, 0), BackgroundColor3 = C.ctl, ClipsDescendants = true, Parent = inner })
-			corner(box, 7)
-			local boxStroke = stroke(box, C.line)
-			tb = TextInput(box, placeholder, 12, { Position = UDim2.fromOffset(8, 0), Size = UDim2.new(1, -16, 1, 0) }, o.MaxLength)
-			on(tb.Focused, function() tween(boxStroke, { Color = C.light }, FAST) end)
-			on(tb.FocusLost, function() tween(boxStroke, { Color = C.line }, FAST) end)
-			addPainter(inner, function()
-				nameLabel.TextColor3 = C.white
-				if descLabel then descLabel.TextColor3 = C.mid end
-				box.BackgroundColor3 = C.ctl
-				boxStroke.Color = C.line
-			end)
-		end
-		tb.Text = value
-		on(tb:GetPropertyChangedSignal("Text"), function() value = tb.Text end)
-		if id then
-			register(id, "text", {
-				name = name,
-				get = function() return value end,
-				set = function(v)
-					value = tostring(v or "")
-					if tb.Text ~= value then tb.Text = value end
-				end,
-			})
-		end
-		on(tb.FocusLost, function()
-			value = tb.Text
-			if id then logFlag(id) end
-		end)
-		local ctrl = { f = outer, inner = inner, nameLabel = nameLabel, descLabel = descLabel }
-		finishCtrl(ctrl, card, name, o.Description, o)
-		return ctrl
-	end
-
-	-- ===================== keybinds =====================
-	local binds = {}
-	local bindingRec = nil
-	local refreshHud
-	local keyFloatRoot
-	if TOUCH then
-		keyFloatRoot = new("Frame", { AnchorPoint = Vector2.new(1, 0.5), Size = UDim2.fromOffset(110, 0), AutomaticSize = Enum.AutomaticSize.Y, BackgroundTransparency = 1, ZIndex = 60, Parent = gui })
-		list(keyFloatRoot, 6, false, { HorizontalAlignment = Enum.HorizontalAlignment.Right, VerticalAlignment = Enum.VerticalAlignment.Center })
-		local v = viewport()
-		keyFloatRoot.Position = UDim2.fromOffset(v.X - 6, math.floor(v.Y * 0.58))
-	end
-
-	local function refreshFloat(rec)
-		if not TOUCH or not rec or rec.menu then return end
-		local f = rec.floatFrame
-		if rec.key == nil or rec.key == "" then
-			if f then f.Visible = false end
-			return
-		end
-		if not f then
-			if not keyFloatRoot then return end
-			f = new("TextButton", { Size = UDim2.fromOffset(56, 40), BackgroundColor3 = C.ctl, Parent = keyFloatRoot })
-			corner(f, 8)
-			local st = stroke(f, C.line)
-			local lbl = label(f, "", 12, C.white, SEMI, { Size = UDim2.fromScale(1, 1), TextXAlignment = Enum.TextXAlignment.Center })
-			rec.floatFrame = f
-			rec.floatState = { st = st, lbl = lbl }
+			local valueBox = new("TextBox", { AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, 0, 0, -1), Size = UDim2.fromOffset(54, 18), ZIndex = 5, TextSize = 13, FontFace = font(SEMI), TextColor3 = C.white, BackgroundColor3 = C.ctl, BackgroundTransparency = 1, TextXAlignment = Enum.TextXAlignment.Right, ClearTextOnFocus = false, Parent = inner })
+			corner(valueBox, 4)
+			local track = new("Frame", { Position = UDim2.fromOffset(0, trackY - 2), Size = UDim2.new(1, 0, 0, 4), BackgroundColor3 = C.track, Parent = inner })
+			corner(track, 2)
+			local fill = new("Frame", { Size = UDim2.fromScale(0, 1), BackgroundColor3 = C.white, Parent = track })
+			corner(fill, 2)
+			local thumb = new("Frame", { Size = UDim2.fromOffset(TOUCH and 16 or 12, TOUCH and 16 or 12), AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0, 0.5), BackgroundColor3 = C.white, Parent = track })
+			corner(thumb, TOUCH and 8 or 6)
+			local padHit = TOUCH and 8 or 5
+			local hit = new("TextButton", { Position = UDim2.new(0, -padHit, 0, trackY - (TOUCH and 15 or 10)), Size = UDim2.new(1, padHit * 2, 0, TOUCH and 30 or 20), ZIndex = 3, Parent = inner })
+			local editing = false
+			local function ratio(v) return (max > min) and math.clamp((v - min) / (max - min), 0, 1) or 0 end
 			local function paint()
-				local on = rec.toggleMode and rec.state
-				f.BackgroundColor3 = C[on and "white" or "ctl"]
-				st.Color = on and C.white or C.line
-				lbl.TextColor3 = on and C.bg or C.white
+				local r = ratio(value)
+				fill.Size = UDim2.fromScale(r, 1)
+				thumb.Position = UDim2.fromScale(r, 0.5)
+				if not editing then valueBox.Text = fmt(value) end
 			end
-			rec.paintFloat = paint
-			addPainter(f, paint)
-			local sc = new("UIScale", { Parent = f })
-			on(f.MouseButton1Down, function() tween(sc, { Scale = 0.92 }, FAST) end)
-			on(f.MouseButton1Up, function() tween(sc, { Scale = 1 }, FAST) end)
-			on(f.Activated, function() rec.trigger() end)
 			paint()
-		end
-		f.Visible = true
-		f.Size = UDim2.fromOffset(math.clamp(math.ceil(textWidth(rec.key, 12, SEMI)) + 20, 44, 112), 40)
-		rec.floatState.lbl.Text = rec.key
-		rec.paintFloat()
-	end
-
-	local function refreshBindBtn(rec)
-		if rec.btn then
-			if bindingRec == rec then
-				rec.btnLabel.Text = TOUCH and "Tap to cancel..." or "Press a key..."
-				rec.btnLabel.TextColor3 = C.light
-				rec.btnStroke.Color = C.light
-			else
-				rec.btnLabel.Text = rec.key or "None"
-				rec.btnLabel.TextColor3 = rec.key and C.white or C.mid
-				rec.btnStroke.Color = C.line
+			addPainter(inner, function()
+				track.BackgroundColor3 = C.track
+				fill.BackgroundColor3 = C.white
+				thumb.BackgroundColor3 = C.white
+				valueBox.TextColor3 = editing and C.white or C.light
+				valueBox.BackgroundColor3 = C.ctl
+			end)
+			if id then
+				register(id, "number", {
+					name = name,
+					get = function() return value end,
+					set = function(v)
+						value = clampStep(tonumber(v) or value)
+						paint()
+					end,
+				})
 			end
-		end
-		refreshFloat(rec)
-		if refreshHud then refreshHud() end
-	end
-
-	local function cancelBind()
-		local rec = bindingRec
-		if not rec then return end
-		bindingRec = nil
-		refreshBindBtn(rec)
-	end
-
-	local function commitBind(rec, key)
-		bindingRec = nil
-		rec.key = key
-		refreshBindBtn(rec)
-		if rec.id then logFlag(rec.id) end
-		if notifFlag then notify(rec.name, "Bound to " .. key, "info", false) end
-	end
-
-	local function startBind(rec)
-		if rec.locked then return end
-		if bindingRec == rec then
-			cancelBind()
-			return
-		end
-		if bindingRec then cancelBind() end
-		bindingRec = rec
-		refreshBindBtn(rec)
-	end
-
-	local function createKeybind(card, id, name, o)
-		local menu = o.Menu == true
-		local rec = {
-			id = id, name = name, menu = menu, key = nil,
-			toggleMode = o.Toggle == true, state = false, locked = false,
-			callback = o.Callback,
-		}
-		local defKey = o.Default or o.Key or o.DefaultKey
-		if menu and (defKey == nil) then defKey = options.MenuKey or "RightShift" end
-		if defKey ~= nil and defKey ~= "" and defKey ~= "None" then rec.key = tostring(defKey) end
-		function rec.trigger()
-			if rec.locked then return end
-			if rec.menu then
-				if cloudOpen then return end
-				if hidden then setHidden(false) else setHidden(true) end
-				return
-			end
-			if rec.key == nil or rec.key == "" then return end
-			if rec.toggleMode then rec.state = not rec.state end
-			if rec.paintFloat then rec.paintFloat() end
-			if rec.callback then
-				if rec.toggleMode then
-					fork(rec.callback, rec.state)
-				else
-					fork(rec.callback)
+			local lastLog = 0
+			local function commitLog(force)
+				local now = os.clock()
+				if force or now - lastLog > 0.1 then
+					lastLog = now
+					if id then logFlag(id) end
 				end
 			end
-		end
-
-		local outer, inner = rowBase(card, ROW)
-		local nameLabel, descLabel = textBlock(inner, name, o.Description, KB_W + 10)
-		local btn = new("TextButton", { Size = UDim2.fromOffset(KB_W, KB_H), AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, 0, 0.5, 0), BackgroundColor3 = C.ctl, Parent = inner })
-		corner(btn, 7)
-		local btnStroke = stroke(btn, C.line)
-		pressable(btn, "ctl", "hover")
-		local kbIcon = icon("keyboard", 14, C.mid, btn, { AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, 8, 0.5, 0) })
-		local btnLabel = label(btn, "", 12, C.white, SEMI, { Position = UDim2.fromOffset(28, 0), Size = UDim2.new(1, -34, 1, 0) })
-		rec.btn, rec.btnLabel, rec.btnStroke, rec.kbIcon = btn, btnLabel, btnStroke, kbIcon
-		rec.nameLabel, rec.descLabel = nameLabel, descLabel
-		binds[#binds + 1] = rec
-
-		if id then
-			register(id, "bind", {
-				name = name,
-				menu = menu,
-				get = function() return rec.key or "None" end,
-				set = function(v)
-					if v == nil or v == "" or v == "None" or v == false then rec.key = nil else rec.key = tostring(v) end
-					if bindingRec == rec then bindingRec = nil end
-					refreshBindBtn(rec)
-				end,
-			})
-		end
-
-		on(btn.Activated, function()
-			if bindingRec == rec then cancelBind() return end
-			startBind(rec)
-		end)
-		on(btn.MouseButton2Click, function()
-			if bindingRec == rec then cancelBind() return end
-			rec.key = nil
-			refreshBindBtn(rec)
-			if id then logFlag(id) end
-		end)
-		addPainter(btn, function()
-			if bindingRec ~= rec then
-				kbIcon.ImageColor3 = C.mid
-				rec.btnLabel.TextColor3 = rec.key and C.white or C.mid
-				rec.btnStroke.Color = C.line
-			else
-				kbIcon.ImageColor3 = C.light
-			end
-		end)
-		refreshBindBtn(rec)
-
-		local ctrl = {
-			f = outer, inner = inner, nameLabel = nameLabel, descLabel = descLabel,
-			hasFlagCallback = true,
-			flagCallback = o.Changed,
-			onLocked = function(l) rec.locked = l end,
-		}
-		finishCtrl(ctrl, card, name, o.Description, o, rec.key or "")
-		if o.Callback and rec.menu and defKey ~= nil then
-			-- pressing the menu key must toggle the UI, not the callback
-		end
-		return ctrl
-	end
-
-	-- ===================== separator / space =====================
-	local function AddSeparator(card, text)
-		card.n += 1
-		text = text ~= nil and tostring(text) or ""
-		local outer = new("Frame", { Size = UDim2.new(1, 0, 0, text ~= "" and 22 or 12), BackgroundTransparency = 1, Parent = card.body })
-		local line = new("Frame", { BackgroundColor3 = C.line, Size = UDim2.new(1, 0, 0, 1), AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, 0, 0.5, 0), Parent = outer })
-		local textLabel
-		if text ~= "" then
-			local tw = math.ceil(textWidth(text, 11, SEMI)) + 16
-			textLabel = label(outer, text, 11, C.mid, SEMI, { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(tw, 16), TextXAlignment = Enum.TextXAlignment.Center, BackgroundColor3 = C.bg })
-			corner(textLabel, 4)
-		end
-		addPainter(outer, function()
-			line.BackgroundColor3 = C.line
-			if textLabel then
-				textLabel.TextColor3 = C.mid
-				textLabel.BackgroundColor3 = C.bg
-			end
-		end)
-		addItem(card, { widget = outer, sep = true, text = text:lower(), label = textLabel or line })
-		return outer
-	end
-
-	local function AddSpace(card, px)
-		card.n += 1
-		px = tonumber(px) or 8
-		local outer = new("Frame", { Size = UDim2.new(1, 0, 0, math.max(0, px - 6)), BackgroundTransparency = 1, Parent = card.body })
-		addItem(card, { widget = outer, sep = true, text = "" })
-		return outer
-	end
-
-	-- ===================== paragraph =====================
-	local function createParagraph(card, id, name, o)
-		local outer = new("Frame", { Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, BackgroundTransparency = 1, Parent = card.body })
-		local inner = new("Frame", { Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, BackgroundTransparency = 1, Parent = outer })
-		list(inner, 4)
-		local title = o.Title ~= nil and tostring(o.Title) or (o.Name or "")
-		local desc = o.Description or o.Content or o.Text or ""
-		local order = 0
-		local titleLabel, descLabel
-		local hasIc = o.Icon ~= nil and (externalIcon(o.Icon) ~= nil or ICONS[o.Icon] ~= nil or ALIAS[o.Icon] ~= nil)
-		if hasIc then
-			order += 1
-			local head = new("Frame", { Size = UDim2.new(1, 0, 0, 18), BackgroundTransparency = 1, LayoutOrder = order, Parent = inner })
-			local ic = icon(o.Icon, 15, C.iconDim, head, { Position = UDim2.fromOffset(0, 1) })
-			addPainter(head, function() ic.ImageColor3 = C.iconDim end)
-			titleLabel = label(head, title, 13, C.white, SEMI, { Position = UDim2.fromOffset(22, 0), Size = UDim2.new(1, -22, 1, 0) })
-		else
-			order += 1
-			titleLabel = label(inner, title, 13, C.white, SEMI, { Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, TextWrapped = true, LayoutOrder = order })
-		end
-		if desc ~= "" then
-			order += 1
-			descLabel = label(inner, tostring(desc), 12, C.mid, nil, { Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, TextWrapped = true, LayoutOrder = order })
-		end
-		addPainter(inner, function()
-			titleLabel.TextColor3 = C.white
-			if descLabel then descLabel.TextColor3 = C.mid end
-		end)
-		local buttons = o.Buttons
-		if type(buttons) == "table" and #buttons > 0 then
-			order += 1
-			local row = new("Frame", { Size = UDim2.new(1, 0, 0, BTN_H), BackgroundTransparency = 1, LayoutOrder = order, Parent = inner })
-			list(row, 6, true, { VerticalAlignment = Enum.VerticalAlignment.Center })
-			for i, bdef in buttons do
-				local bname = tostring(bdef.Name or bdef.Title or bdef.Text or ("Button " .. i))
-				local variant = tostring(bdef.Variant or "Secondary")
-				local hasBIc = bdef.Icon ~= nil and (externalIcon(bdef.Icon) ~= nil or ICONS[bdef.Icon] ~= nil or ALIAS[bdef.Icon] ~= nil)
-				local iconW = hasBIc and 22 or 0
-				local bw = math.max(56, math.ceil(textWidth(bname, 12, SEMI)) + 22 + iconW)
-				local b = new("TextButton", { Size = UDim2.fromOffset(bw, BTN_H), LayoutOrder = i, BackgroundColor3 = C.ctl, Parent = row })
-				corner(b, 7)
-				local bStroke = stroke(b, C.line)
-				local lbl, bIc
-				if hasBIc then
-					bIc = icon(bdef.Icon, 14, C.white, b, { Position = UDim2.fromOffset(10, (BTN_H - 14) / 2) })
-					lbl = label(b, bname, 12, C.white, SEMI, { Position = UDim2.fromOffset(28, 0), Size = UDim2.new(0, bw - 30, 1, 0) })
-				else
-					lbl = label(b, bname, 12, C.white, SEMI, { Size = UDim2.fromScale(1, 1), TextXAlignment = Enum.TextXAlignment.Center })
-				end
-				local primary = variant == "Primary" or variant == "Accent" or variant == "Blue" or variant == "Brand"
-				local destructive = variant == "Destructive" or variant == "Danger" or variant == "Red"
-				local ghost = variant == "Ghost" or variant == "Transparent"
-				local function paintBtn()
-					if primary then
-						b.BackgroundColor3 = C.white
-						b.BackgroundTransparency = 0
-						bStroke.Transparency = 1
-						lbl.TextColor3 = C.bg
-						if bIc then bIc.ImageColor3 = C.bg end
-					elseif destructive then
-						b.BackgroundColor3 = C.redbg
-						b.BackgroundTransparency = 0
-						bStroke.Transparency = 1
-						lbl.TextColor3 = C.red
-						if bIc then bIc.ImageColor3 = C.red end
-					elseif ghost then
-						b.BackgroundColor3 = C.ctl
-						b.BackgroundTransparency = 1
-						bStroke.Transparency = 1
-						lbl.TextColor3 = C.mid
-						if bIc then bIc.ImageColor3 = C.mid end
+			local function setFromX(x, first)
+				local abs, w = track.AbsolutePosition.X, math.max(1, track.AbsoluteSize.X)
+				local r = math.clamp((x - abs) / w, 0, 1)
+				local nv = clampStep(min + r * (max - min))
+				if nv ~= value then
+					value = nv
+					paint()
+					if first then
+						lastLog = os.clock()
+						if id then logFlag(id) end
 					else
-						b.BackgroundColor3 = C.ctl
-						b.BackgroundTransparency = 0
-						bStroke.Transparency = 0
-						bStroke.Color = C.line
-						lbl.TextColor3 = C.white
-						if bIc then bIc.ImageColor3 = C.white end
+						commitLog(false)
 					end
 				end
-				paintBtn()
-				addPainter(b, paintBtn)
-				local sc = new("UIScale", { Parent = b })
-				on(b.MouseButton1Down, function() tween(sc, { Scale = 0.94 }, FAST) end)
-				on(b.MouseButton1Up, function() tween(sc, { Scale = 1 }, FAST) end)
-				on(b.Activated, function() if bdef.Callback then fork(bdef.Callback) end end)
 			end
+			on(hit.InputBegan, function(i)
+				if not isPress(i) then return end
+				local sf = scrollParent(inner)
+				if sf then sf.ScrollingEnabled = false end
+				setFromX(i.Position.X, true)
+				startCapture(function(m)
+					setFromX(m.X, false)
+				end, function()
+					if sf and sf.Parent then sf.ScrollingEnabled = true end
+					commitLog(true)
+				end)
+			end)
+			on(valueBox.Focused, function()
+				editing = true
+				valueBox.BackgroundTransparency = 0
+				valueBox.TextColor3 = C.white
+			end)
+			on(valueBox.FocusLost, function()
+				editing = false
+				valueBox.BackgroundTransparency = 1
+				local n = tonumber(valueBox.Text)
+				if n then
+					value = clampStep(n)
+					paint()
+					commitLog(true)
+				end
+				valueBox.Text = fmt(value)
+				valueBox.TextColor3 = C.light
+			end)
+			local ctrl = {
+				f = outer, inner = inner, nameLabel = nameLabel, descLabel = descLabel,
+				methods = {
+					SetMin = function(self, v)
+						min = tonumber(v) or min
+						if min > max then min = max end
+						if inc <= 0 then inc = 1 end
+						value = clampStep(value)
+						paint()
+					end,
+					SetMax = function(self, v)
+						max = tonumber(v) or max
+						if max < min then max = min end
+						value = clampStep(value)
+						paint()
+					end,
+					SetValue = function(self, v, fire)
+						value = clampStep(tonumber(v) or value)
+						paint()
+						if fire ~= false then commitLog(true) else if id then flags[id].last = rawKey(flags[id]) end end
+					end,
+				},
+			}
+			finishCtrl(ctrl, card, name, o.Description, o)
+			return ctrl
 		end
-		local ctrl = { f = outer, inner = inner, nameLabel = titleLabel, descLabel = descLabel, autoHeight = true }
-		finishCtrl(ctrl, card, title ~= "" and title or name, desc ~= "" and tostring(desc) or nil, o)
-		return ctrl
-	end
 
-	-- ===================== progress bar =====================
-	local function createProgressBar(card, id, name, o)
-		local hasDesc = o.Description ~= nil and o.Description ~= ""
-		local barY = hasDesc and (TOUCH and 40 or 30) or (TOUCH and 26 or 21)
-		local rowH = barY + 14
-		local outer, inner = rowBase(card, rowH)
-		local nameLabel, descLabel = textBlock(inner, name, o.Description, 76)
-		local min, max = tonumber(o.Min) or 0, tonumber(o.Max) or 100
-		if min > max then min, max = max, min end
-		if max == min then max = min + 1 end
-		local value = math.clamp(tonumber(o.Value) or tonumber(o.Default) or min, min, max)
-		local showValue = o.ShowValue ~= false
-		local displayMode = o.DisplayMode or "Percent"
-		local format = o.Format
-		local animate = o.Animate ~= false
-		local indeterminate = o.Indeterminate == true
-		local speed = tonumber(o.Speed) or 0.55
-		local indetText = o.IndeterminateText or "..."
-		local valueLabel = label(inner, "", 12, C.mid, SEMI, { AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, 0, 0, ROW_NAME_Y), Size = UDim2.fromOffset(120, 16), TextXAlignment = Enum.TextXAlignment.Right })
-		valueLabel.Visible = showValue
-		local track = new("Frame", { Position = UDim2.fromOffset(0, barY), Size = UDim2.new(1, 0, 0, 6), BackgroundColor3 = C.track, ClipsDescendants = true, Parent = inner })
-		corner(track, 3)
-		local fill = new("Frame", { Size = UDim2.fromScale(0, 1), BackgroundColor3 = C.white, Parent = track })
-		corner(fill, 3)
-		local indetT = 0
-		local function indetStep(dt)
-			if not indeterminate or track.Parent == nil then
-				steppers[indetStep] = nil
-				return
+		-- ===================== button =====================
+		local function createButton(card, id, name, o)
+			local hasDesc = o.Description ~= nil and o.Description ~= ""
+			local btnText = (o.Text ~= nil and tostring(o.Text) ~= "") and tostring(o.Text) or name
+			local outer = new("Frame", { Size = UDim2.new(1, 0, 0, BTN_H + (hasDesc and 17 or 0)), BackgroundTransparency = 1, Parent = card.body })
+			local btn = new("TextButton", { Size = UDim2.new(1, 0, 0, BTN_H), BackgroundColor3 = C.ctl, Parent = outer })
+			corner(btn, 7)
+			local btnStroke = stroke(btn, C.line)
+			pressable(btn, "ctl", "hover")
+			local btnLabel = label(btn, btnText, 13, C.white, SEMI, { Size = UDim2.fromScale(1, 1), TextXAlignment = Enum.TextXAlignment.Center })
+			local descLabel
+			if hasDesc then
+				descLabel = label(outer, o.Description, 11, C.mid, nil, { Position = UDim2.fromOffset(0, BTN_H + 2), Size = UDim2.new(1, 0, 0, 14), TextXAlignment = Enum.TextXAlignment.Center })
 			end
-			indetT = (indetT + dt * speed) % 1
-			local w = 0.34
-			fill.Size = UDim2.fromScale(w, 1)
-			fill.Position = UDim2.fromScale(indetT * (1 - w), 0)
+			addPainter(outer, function()
+				btnLabel.TextColor3 = C.white
+				btnStroke.Color = C.line
+				if descLabel then descLabel.TextColor3 = C.mid end
+			end)
+			on(btn.Activated, function()
+				if o.Confirm then
+					local ok = o.Confirm == true and true or false
+					if ok then
+						Window:Dialog({
+							Title = o.ConfirmTitle or name,
+							Content = o.ConfirmText or "Are you sure you want to continue?",
+							Icon = o.Icon,
+							Buttons = {
+								{ Name = "Cancel", Variant = "Secondary" },
+								{ Name = o.ConfirmLabel or "Confirm", Variant = "Primary", Callback = function() fork(o.Callback) end },
+							},
+						})
+					end
+				elseif o.Callback then
+					fork(o.Callback)
+				end
+			end)
+			local ctrl = { f = outer, inner = outer, nameLabel = btnLabel, descLabel = descLabel }
+			ctrl.item = addItem(card, { widget = outer, label = btnLabel, text = (btnText .. " " .. name .. " " .. (o.Description or "") .. " " .. (o.SearchTags and table.concat(o.SearchTags, " ") or "")):lower() })
+			return ctrl
 		end
-		local function fmtValue()
-			if format ~= nil then
-				if type(format) == "function" then return tostring(format(value)) end
-				local ok, res = pcall(string.format, format, value)
-				return ok and res or tostring(value)
-			end
-			if displayMode == "Value" then return tostring(math.floor(value * 100 + 0.5) / 100) end
-			local p = (value - min) / (max - min) * 100
-			return tostring(math.floor(p + 0.5)) .. "%"
-		end
-		local function sync(animated)
-			valueLabel.Visible = showValue
-			valueLabel.Text = indeterminate and indetText or fmtValue()
-			if indeterminate then
-				killTweens(fill)
-				steppers[indetStep] = true
-			else
-				steppers[indetStep] = nil
-				fill.Position = UDim2.fromScale(0, 0)
-				local r = math.clamp((value - min) / (max - min), 0, 1)
-				if animated and animate then
-					tween(fill, { Size = UDim2.fromScale(r, 1) }, DUR)
+
+		-- ===================== dropdown =====================
+		local function normalizeOptions(list_, values)
+			local out = {}
+			list_ = type(list_) == "table" and list_ or {}
+			for i, item in list_ do
+				if type(item) == "table" then
+					local l = item.Name
+					if l == nil then l = item.Title end
+					if l == nil then l = item.Label end
+					if l == nil then l = item.label end
+					local v = item.Value
+					if v == nil then v = item.value end
+					if l == nil then l = v end
+					if v == nil then v = l end
+					out[#out + 1] = { label = tostring(l), value = v }
 				else
-					killTweens(fill)
-					fill.Size = UDim2.fromScale(r, 1)
+					local v = values and values[i]
+					if v == nil then v = item end
+					out[#out + 1] = { label = tostring(item), value = v }
 				end
 			end
+			return out
 		end
-		addPainter(inner, function()
-			track.BackgroundColor3 = C.track
-			fill.BackgroundColor3 = C.white
-			valueLabel.TextColor3 = C.mid
-		end)
-		if id then
-			register(id, "number", {
-				name = name,
-				get = function() return value end,
-				set = function(v)
-					value = math.clamp(tonumber(v) or value, min, max)
-					sync(true)
-				end,
-			})
-		end
-		sync(false)
-		local ctrl = {
-			f = outer, inner = inner, nameLabel = nameLabel, descLabel = descLabel,
-			methods = {
-				SetValue = function(self, v)
-					value = math.clamp(tonumber(v) or value, min, max)
-					sync(true)
-				end,
-				GetValue = function(self) return value end,
-				SetMin = function(self, v)
-					min = tonumber(v) or min
-					if min >= max then max = min + 1 end
-					value = math.clamp(value, min, max)
-					sync(true)
-				end,
-				SetMax = function(self, v)
-					max = tonumber(v) or max
-					if max <= min then max = min + 1 end
-					value = math.clamp(value, min, max)
-					sync(true)
-				end,
-				SetIndeterminate = function(self, b)
-					indeterminate = b == true
-					sync(true)
-				end,
-				SetDisplayMode = function(self, m)
-					displayMode = tostring(m or "Percent")
-					sync(false)
-				end,
-				SetFormat = function(self, f)
-					format = f
-					sync(false)
-				end,
-				SetShowValue = function(self, b)
-					showValue = b ~= false
-					valueLabel.Visible = showValue
-				end,
-			},
-		}
-		finishCtrl(ctrl, card, name, o.Description, o)
-		return ctrl
-	end
 
-	-- ===================== code block =====================
-	local function createCode(card, id, name, o)
-		local code = tostring(o.Code or o.Content or o.Text or "")
-		local maxH = tonumber(o.MaxHeight) or 170
-		local outer = new("Frame", { Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, BackgroundTransparency = 1, Parent = card.body })
-		local inner = new("Frame", { Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, BackgroundTransparency = 1, Parent = outer })
-		list(inner, 6)
-		local title = o.Title ~= nil and tostring(o.Title) or ""
-		local order = 0
-		local titleLabel, descLabel
-		if title ~= "" or o.Copy ~= false then
-			order += 1
-			local head = new("Frame", { Size = UDim2.new(1, 0, 0, 20), BackgroundTransparency = 1, LayoutOrder = order, Parent = inner })
-			local hasIc = o.Icon ~= nil and (externalIcon(o.Icon) ~= nil or ICONS[o.Icon] ~= nil or ALIAS[o.Icon] ~= nil)
-			if hasIc then icon(o.Icon, 15, C.iconDim, head, { Position = UDim2.fromOffset(0, 2) }) end
-			titleLabel = label(head, title, 13, C.white, SEMI, { Position = UDim2.fromOffset(hasIc and 22 or 0, 0), Size = UDim2.new(1, -70, 1, 0) })
-			if o.Copy ~= false then
-				local cp = new("TextButton", { Size = UDim2.fromOffset(56, 20), AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, 0, 0.5, 0), BackgroundColor3 = C.ctl, Parent = head })
-				corner(cp, 5)
-				local cpStroke = stroke(cp, C.line)
-				local cpLabel = label(cp, "Copy", 11, C.white, SEMI, { Size = UDim2.fromScale(1, 1), TextXAlignment = Enum.TextXAlignment.Center })
-				on(cp.Activated, function()
-					local ok = false
-					if setclipboard then ok = pcall(setclipboard, code) end
-					cpLabel.Text = ok and "Copied" or "Failed"
-					task.delay(1.2, function()
-						if cpLabel.Parent then cpLabel.Text = "Copy" end
-					end)
-				end)
-				addPainter(cp, function()
-					cp.BackgroundColor3 = C.ctl
-					cpStroke.Color = C.line
-					cpLabel.TextColor3 = C.white
+		local function createDropdown(card, id, name, o)
+			local multi = o.Multi == true
+			local searchable = o.Searchable == true
+			local outer, inner = rowBase(card, ROW)
+			local nameLabel, descLabel = textBlock(inner, name, o.Description, DD_W + 10)
+			local ddBtn = new("TextButton", { Size = UDim2.fromOffset(DD_W, DD_H), AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, 0, 0.5, 0), BackgroundColor3 = C.ctl, Parent = inner })
+			corner(ddBtn, 7)
+			local ddStroke = stroke(ddBtn, C.line)
+			pressable(ddBtn, "ctl", "hover")
+			local btnText = label(ddBtn, "", 12, C.mid, nil, { Position = UDim2.fromOffset(10, 0), Size = UDim2.new(1, -30, 1, 0) })
+			local arrow = icon("chevron", 13, C.iconDim, ddBtn, { AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -9, 0.5, 0) })
+			local popupW = math.max(DD_W, 170)
+			local popup = Popup(ddBtn, popupW, 80, nil)
+			local PADP = 6
+			local shell = new("Frame", { Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, ZIndex = 4, Parent = popup.panel })
+			local searchWrap = new("Frame", { Position = UDim2.fromOffset(PADP, PADP), Size = UDim2.new(1, -PADP * 2, 0, TOUCH and 30 or 24), BackgroundColor3 = C.ctl, ClipsDescendants = true, ZIndex = 4, Parent = shell })
+			corner(searchWrap, 6)
+			local searchWrapStroke = stroke(searchWrap, C.line)
+			local searchField = TextInput(searchWrap, "Search...", 12, { Position = UDim2.fromOffset(8, 0), Size = UDim2.new(1, -16, 1, 0) })
+			local listWrap = new("Frame", { BackgroundTransparency = 1, ZIndex = 4, Parent = shell })
+			local listSf = scrollArea(listWrap, { ZIndex = 4 })
+			local rowsHolder = new("Frame", { Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, BackgroundTransparency = 1, Parent = listSf })
+			list(rowsHolder, 0)
+			local emptyLabel = label(shell, "No options", 12, C.mid, nil, { Size = UDim2.new(1, 0, 0, 36), TextXAlignment = Enum.TextXAlignment.Center, TextYAlignment = Enum.TextYAlignment.Center, ZIndex = 5, Visible = false })
+			addPainter(searchWrap, function() searchWrap.BackgroundColor3 = C.ctl end)
+			addPainter(searchWrapStroke, function() searchWrapStroke.Color = C.line end)
+			addPainter(emptyLabel, function() emptyLabel.TextColor3 = C.mid end)
+			addPainter(ddBtn, function()
+				ddStroke.Color = C.line
+				if openPopup ~= popup then arrow.ImageColor3 = C.iconDim end
+			end)
+
+			local opts = normalizeOptions(o.Options, o.Values)
+			local selected = {}
+			local placeholderText = tostring(o.Placeholder or "Select...")
+			local btnHasSel = false
+
+			local function setInternal(v)
+				selected = {}
+				if multi then
+					if type(v) ~= "table" then v = v ~= nil and { v } or {} end
+					for _, val in v do
+						for i, op in opts do
+							if op.value == val or op.label == val or tostring(op.value) == tostring(val) or tostring(op.label) == tostring(val) then
+								selected[i] = true
+								break
+							end
+						end
+					end
+				else
+					if type(v) == "table" then v = v[1] end
+					if v ~= nil then
+						for i, op in opts do
+							if op.value == v or op.label == v or tostring(op.value) == tostring(v) or tostring(op.label) == tostring(v) then
+								selected[i] = true
+								break
+							end
+						end
+					end
+				end
+			end
+			local function getCurrent()
+				if multi then
+					local out = {}
+					for i, op in opts do
+						if selected[i] then out[#out + 1] = op.value end
+					end
+					return out
+				end
+				for i, op in opts do
+					if selected[i] then return op.value end
+				end
+				return nil
+			end
+			local function updateBtn()
+				local txt, count = nil, 0
+				if multi then
+					local parts = {}
+					for i, op in opts do
+						if selected[i] then
+							parts[#parts + 1] = tostring(op.label)
+							count += 1
+						end
+					end
+					txt = count > 0 and table.concat(parts, ", ") or placeholderText
+				else
+					for i, op in opts do
+						if selected[i] then
+							txt = tostring(op.label)
+							count = 1
+							break
+						end
+					end
+					if not txt then txt = placeholderText end
+				end
+				btnHasSel = count > 0
+				btnText.Text = txt
+				btnText.TextColor3 = btnHasSel and C.white or C.mid
+			end
+			setInternal(o.Default)
+			updateBtn()
+
+			local query = ""
+			local function layoutPopup(vis, total)
+				local y = PADP
+				if searchable then
+					searchWrap.Visible = true
+					searchWrap.Position = UDim2.fromOffset(PADP, y)
+					y += (TOUCH and 30 or 24) + 4
+				else
+					searchWrap.Visible = false
+				end
+				local listH = total == 0 and 36 or math.max(POP_ROW, vis * POP_ROW)
+				listWrap.Position = UDim2.fromOffset(PADP, y)
+				listWrap.Size = UDim2.new(1, -(PADP * 2 + 6), 0, listH)
+				emptyLabel.Visible = total == 0
+				emptyLabel.Position = UDim2.fromOffset(PADP, y)
+				popup.resize(y + listH + PADP)
+			end
+
+			local function refreshPopup()
+				for _, c in rowsHolder:GetChildren() do
+					if c:IsA("GuiObject") then c:Destroy() end
+				end
+				listSf.CanvasPosition = Vector2.new(0, 0)
+				local q = query:lower()
+				local filtered = {}
+				for i, op in opts do
+					if q == "" or tostring(op.label):lower():find(q, 1, true) then filtered[#filtered + 1] = i end
+				end
+				local maxVis = math.max(1, math.floor(o.MaxVisible or math.floor(POP_MAX / POP_ROW)))
+				local n = 0
+				for _, idx in filtered do
+					n += 1
+					local op = opts[idx]
+					local row = new("TextButton", { Size = UDim2.new(1, 0, 0, POP_ROW), BackgroundColor3 = C.hover, BackgroundTransparency = 1, LayoutOrder = n, Parent = rowsHolder })
+					corner(row, 6)
+					pressable(row, nil, "hover")
+					label(row, tostring(op.label), 12, C.white, nil, { Position = UDim2.fromOffset(8, 0), Size = UDim2.new(1, -40, 1, 0) })
+					if multi then
+						local chk = makeCheck(row, selected[idx] == true, nil, 18)
+						chk.box.AnchorPoint = Vector2.new(0, 0.5)
+						chk.box.Position = UDim2.new(1, -26, 0.5, 0)
+						corner(chk.box, 4)
+						chk.icon.Size = UDim2.fromOffset(12, 12)
+						on(row.Activated, function()
+							local nv = not (selected[idx] == true)
+							selected[idx] = nv or nil
+							chk.set(nv, true)
+							updateBtn()
+							if id then logFlag(id) end
+							if elementNotify then notify(name, nv and (tostring(op.label) .. " selected") or (tostring(op.label) .. " unselected"), "info", false) end
+						end)
+					else
+						local check = icon("check", 14, C.white, row, { AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -10, 0.5, 0), ImageTransparency = selected[idx] and 0 or 1 })
+						on(row.Activated, function()
+							selected = { [idx] = true }
+							updateBtn()
+							if id then logFlag(id) end
+							if elementNotify then notify(name, tostring(op.label), "info", false) end
+							closePopup()
+						end)
+					end
+				end
+				local vis = math.min(#filtered, maxVis)
+				layoutPopup(vis, #filtered)
+			end
+
+			popup.onOpen = function(open)
+				tween(arrow, { Rotation = open and 180 or 0 }, FAST)
+				arrow.ImageColor3 = open and C.white or C.iconDim
+				if open then
+					query = ""
+					searchField.Text = ""
+					refreshPopup()
+				end
+			end
+			on(ddBtn.Activated, function() popup.toggle() end)
+			on(searchField:GetPropertyChangedSignal("Text"), function()
+				query = searchField.Text
+				if openPopup == popup then refreshPopup() end
+			end)
+
+			if id then
+				register(id, "list", {
+					name = name, multi = multi,
+					get = function()
+						if multi then return getCurrent() end
+						local v = getCurrent()
+						return v ~= nil and { v } or {}
+					end,
+					set = function(v)
+						setInternal(v)
+						updateBtn()
+						if openPopup == popup then refreshPopup() end
+					end,
+				})
+			end
+
+			local function applyOptions(newList, newValues)
+				local prev = {}
+				for i, op in opts do
+					if selected[i] then prev[#prev + 1] = op.value end
+				end
+				opts = normalizeOptions(newList, newValues)
+				selected = {}
+				if multi then setInternal(prev) else setInternal(prev[1]) end
+				updateBtn()
+				if openPopup == popup then refreshPopup() end
+			end
+			local function refreshPopupIfOpen()
+				if openPopup == popup then refreshPopup() end
+			end
+			local ctrl = {
+				f = outer, inner = inner, nameLabel = nameLabel, descLabel = descLabel,
+				methods = {
+					SetOptions = function(self, list_, vals) applyOptions(list_, vals) end,
+					Refresh = function(self)
+						updateBtn()
+						refreshPopupIfOpen()
+					end,
+					Select = function(self, v)
+						if multi then
+							if type(v) ~= "table" then v = { v } end
+							local merged = {}
+							for i, op in opts do
+								if selected[i] or table.find(v, op.value) or table.find(v, op.label) then merged[#merged + 1] = op.value end
+							end
+							setInternal(merged)
+						else
+							if type(v) == "table" then v = v[1] end
+							setInternal(v)
+						end
+						updateBtn()
+						refreshPopupIfOpen()
+					end,
+					Clear = function(self)
+						selected = {}
+						updateBtn()
+						refreshPopupIfOpen()
+					end,
+					GetSelected = function(self) return getCurrent() end,
+				},
+			}
+			local labels = {}
+			for i, op in opts do labels[i] = op.label end
+			finishCtrl(ctrl, card, name, o.Description, o, table.concat(labels, " "))
+			return ctrl
+		end
+
+		-- ===================== color picker =====================
+		local PRESETS = {
+			Color3.fromRGB(255, 255, 255), Color3.fromRGB(161, 161, 170), Color3.fromRGB(24, 24, 27),
+			Color3.fromRGB(239, 68, 68), Color3.fromRGB(249, 115, 22), Color3.fromRGB(234, 179, 8),
+			Color3.fromRGB(34, 197, 94), Color3.fromRGB(20, 184, 166), Color3.fromRGB(14, 165, 233),
+			Color3.fromRGB(59, 130, 246), Color3.fromRGB(99, 102, 241), Color3.fromRGB(168, 85, 247),
+		}
+
+		local function createColorPicker(card, id, name, o)
+			local outer, inner = rowBase(card, ROW)
+			local nameLabel, descLabel = textBlock(inner, name, o.Description, DD_W + 10)
+			local btn = new("TextButton", { Size = UDim2.fromOffset(DD_W, DD_H), AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, 0, 0.5, 0), BackgroundColor3 = C.ctl, Parent = inner })
+			corner(btn, 7)
+			local btnStroke = stroke(btn, C.line)
+			pressable(btn, "ctl", "hover")
+			local sw = new("Frame", { Size = UDim2.fromOffset(DD_H - 10, DD_H - 10), AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, 5, 0.5, 0), BackgroundColor3 = PURE_WHITE, ZIndex = 2, Parent = btn })
+			corner(sw, 5)
+			local swStroke = stroke(sw, C.line)
+			local btnText = label(btn, "#FFFFFF", 12, C.white, nil, { Position = UDim2.fromOffset(DD_H, 0), Size = UDim2.new(1, -(DD_H + 6), 1, 0) })
+
+			local PW = 220
+			local PT = 10
+			local INNERW = PW - PT * 2
+			local svY, svH = 10, 108
+			local hueY = svY + svH + 10
+			local trY = hueY + 22
+			local preY = trY + 22
+			local footY = preY + 42
+			local popH = footY + 26 + 10
+			local popup = Popup(btn, PW, popH, nil)
+			local shell = new("Frame", { Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, ZIndex = 4, Parent = popup.panel })
+
+			local svArea = new("Frame", { Position = UDim2.fromOffset(PT, svY), Size = UDim2.fromOffset(INNERW, svH), BackgroundColor3 = Color3.fromHSV(0, 1, 1), ClipsDescendants = true, ZIndex = 4, Parent = shell })
+			corner(svArea, 7)
+			local svWhite = new("Frame", { Size = UDim2.fromScale(1, 1), BackgroundColor3 = PURE_WHITE, ZIndex = 5, Parent = svArea })
+			new("UIGradient", { Color = ColorSequence.new(PURE_WHITE), Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0), NumberSequenceKeypoint.new(1, 1) }), Parent = svWhite })
+			local svBlack = new("Frame", { Size = UDim2.fromScale(1, 1), BackgroundColor3 = PURE_BLACK, ZIndex = 6, Parent = svArea })
+			new("UIGradient", { Color = ColorSequence.new(PURE_BLACK), Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(1, 0) }), Rotation = 90, Parent = svBlack })
+			local svCursor = new("Frame", { Size = UDim2.fromOffset(14, 14), AnchorPoint = Vector2.new(0.5, 0.5), BackgroundColor3 = PURE_WHITE, ZIndex = 8, Parent = svArea })
+			corner(svCursor, 7)
+			stroke(svCursor, PURE_BLACK, 1.5)
+			local svHit = new("TextButton", { Size = UDim2.fromScale(1, 1), ZIndex = 9, Parent = svArea })
+
+			local hueBar = new("Frame", { Position = UDim2.fromOffset(PT, hueY), Size = UDim2.fromOffset(INNERW, 12), BackgroundColor3 = PURE_WHITE, ZIndex = 4, Parent = shell })
+			corner(hueBar, 6)
+			new("UIGradient", {
+				Color = ColorSequence.new({
+					ColorSequenceKeypoint.new(0, Color3.fromHSV(0, 1, 1)),
+					ColorSequenceKeypoint.new(1 / 6, Color3.fromHSV(1 / 6, 1, 1)),
+					ColorSequenceKeypoint.new(2 / 6, Color3.fromHSV(2 / 6, 1, 1)),
+					ColorSequenceKeypoint.new(3 / 6, Color3.fromHSV(3 / 6, 1, 1)),
+					ColorSequenceKeypoint.new(4 / 6, Color3.fromHSV(4 / 6, 1, 1)),
+					ColorSequenceKeypoint.new(5 / 6, Color3.fromHSV(5 / 6, 1, 1)),
+					ColorSequenceKeypoint.new(1, Color3.fromHSV(0, 1, 1)),
+				}),
+				Parent = hueBar,
+			})
+			local hueKnob = new("Frame", { Size = UDim2.fromOffset(6, 18), AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0, 0.5), BackgroundColor3 = PURE_WHITE, ZIndex = 6, Parent = hueBar })
+			corner(hueKnob, 3)
+			stroke(hueKnob, PURE_BLACK, 1)
+			local hueHit = new("TextButton", { Position = UDim2.new(0, -6, 0, -5), Size = UDim2.new(1, 12, 0, 22), ZIndex = 8, Parent = hueBar })
+
+			local trBar = new("Frame", { Position = UDim2.fromOffset(PT, trY), Size = UDim2.fromOffset(INNERW, 12), ZIndex = 4, ClipsDescendants = true, Parent = shell })
+			corner(trBar, 6)
+			local cell = 6
+			local nCells = math.ceil(INNERW / cell)
+			for r = 0, 1 do
+				for c = 0, nCells - 1 do
+					new("Frame", { Position = UDim2.fromOffset(c * cell, r * 6), Size = UDim2.fromOffset(cell, 6), BackgroundColor3 = ((r + c) % 2 == 0) and hex("d4d4d8") or hex("71717a"), ZIndex = 4, Parent = trBar })
+				end
+			end
+			local trFill = new("Frame", { Size = UDim2.fromScale(1, 1), BackgroundColor3 = PURE_WHITE, ZIndex = 5, Parent = trBar })
+			new("UIGradient", { Color = ColorSequence.new(PURE_WHITE), Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0), NumberSequenceKeypoint.new(1, 1) }), Parent = trFill })
+			local trKnob = new("Frame", { Size = UDim2.fromOffset(6, 18), AnchorPoint = Vector2.new(0.5, 0.5), BackgroundColor3 = PURE_WHITE, ZIndex = 6, Parent = shell })
+			corner(trKnob, 3)
+			stroke(trKnob, PURE_BLACK, 1)
+			local trHit = new("TextButton", { Position = UDim2.fromOffset(PT, trY - 5), Size = UDim2.fromOffset(INNERW, 22), ZIndex = 8, Parent = shell })
+
+			local preGrid = new("Frame", { Position = UDim2.fromOffset(PT, preY), Size = UDim2.fromOffset(INNERW, 38), ZIndex = 4, Parent = shell })
+			new("UIGridLayout", { CellSize = UDim2.fromOffset(16, 16), CellPadding = UDim2.fromOffset(4, 4), SortOrder = Enum.SortOrder.LayoutOrder, Parent = preGrid })
+
+			local hexBox = new("TextBox", { Position = UDim2.fromOffset(PT, footY), Size = UDim2.fromOffset(INNERW - 62, 26), ZIndex = 4, TextSize = 12, FontFace = mono(), TextColor3 = C.white, BackgroundColor3 = C.ctl, TextXAlignment = Enum.TextXAlignment.Left, ClearTextOnFocus = false, Parent = shell })
+			corner(hexBox, 6)
+			local hexStroke = stroke(hexBox, C.line)
+			pad(hexBox, 8, 0, 8, 0)
+			local copyBtn = new("TextButton", { Position = UDim2.fromOffset(PT + INNERW - 56, footY), Size = UDim2.fromOffset(56, 26), ZIndex = 4, BackgroundColor3 = C.ctl, Parent = shell })
+			corner(copyBtn, 6)
+			local copyStroke = stroke(copyBtn, C.line)
+			local copyLabel = label(copyBtn, "Copy", 12, C.white, SEMI, { Size = UDim2.fromScale(1, 1), TextXAlignment = Enum.TextXAlignment.Center })
+
+			local hue, sat, val, alpha = 0, 0, 0, 0
+			local editingHex = false
+			local function currentColor() return Color3.fromHSV(hue, sat, val) end
+			local function hexStr() return currentColor():ToHex() end
+			local function apply(silent)
+				local color = currentColor()
+				svArea.BackgroundColor3 = Color3.fromHSV(hue, 1, 1)
+				svCursor.Position = UDim2.fromScale(sat, 1 - val)
+				hueKnob.Position = UDim2.fromScale(hue, 0.5)
+				trFill.BackgroundColor3 = color
+				trKnob.Position = UDim2.fromOffset(PT + alpha * INNERW, trY + 6)
+				sw.BackgroundColor3 = color
+				sw.BackgroundTransparency = alpha
+				btnText.Text = "#" .. hexStr()
+				if not editingHex then hexBox.Text = "#" .. hexStr() end
+				if not silent and id then logFlag(id) end
+			end
+
+			local defColor, defAlpha
+			local d = o.Default
+			if typeof(d) == "Color3" then
+				defColor = d
+			elseif type(d) == "string" then
+				local ok, c = pcall(Color3.fromHex, d)
+				if ok then defColor = c end
+			elseif type(d) == "table" then
+				local c = d.Color or d.Color3 or d.color
+				if typeof(c) == "Color3" then defColor = c end
+				defAlpha = tonumber(d.Transparency or d.transparency or d.Alpha)
+			end
+			defColor = defColor or Color3.fromRGB(255, 255, 255)
+			defAlpha = defAlpha ~= nil and defAlpha or tonumber(o.DefaultTransparency) or 0
+			hue, sat, val = defColor:ToHSV()
+			alpha = math.clamp(defAlpha, 0, 1)
+
+			for i, c in PRESETS do
+				local b = new("TextButton", { Size = UDim2.fromOffset(16, 16), BackgroundColor3 = c, LayoutOrder = i, ZIndex = 4, Parent = preGrid })
+				corner(b, 8)
+				local st = stroke(b, PURE_WHITE, 1)
+				st.Transparency = 0.75
+				on(b.Activated, function()
+					hue, sat, val = c:ToHSV()
+					alpha = 0
+					apply(false)
 				end)
 			end
+
+			local function svFrom(x, y)
+				local ap, sz = svArea.AbsolutePosition, svArea.AbsoluteSize
+				sat = math.clamp((x - ap.X) / math.max(1, sz.X), 0, 1)
+				val = math.clamp(1 - (y - ap.Y) / math.max(1, sz.Y), 0, 1)
+				apply(false)
+			end
+			on(svHit.InputBegan, function(i)
+				if not isPress(i) then return end
+				svFrom(i.Position.X, i.Position.Y)
+				startCapture(function(m) svFrom(m.X, m.Y) end)
+			end)
+			on(hueHit.InputBegan, function(i)
+				if not isPress(i) then return end
+				local function upd(x)
+					local ap, sz = hueBar.AbsolutePosition, hueBar.AbsoluteSize
+					hue = math.clamp((x - ap.X) / math.max(1, sz.X), 0, 1) % 1
+					apply(false)
+				end
+				upd(i.Position.X)
+				startCapture(function(m) upd(m.X) end)
+			end)
+			on(trHit.InputBegan, function(i)
+				if not isPress(i) then return end
+				local function upd(x)
+					local ap, sz = trHit.AbsolutePosition, trHit.AbsoluteSize
+					alpha = math.clamp((x - ap.X) / math.max(1, sz.X), 0, 1)
+					apply(false)
+				end
+				upd(i.Position.X)
+				startCapture(function(m) upd(m.X) end)
+			end)
+			on(hexBox.Focused, function()
+				editingHex = true
+				hexBox.BackgroundTransparency = 0
+				hexBox.TextColor3 = C.white
+				hexBox.Text = "#" .. hexStr()
+			end)
+			on(hexBox.FocusLost, function()
+				editingHex = false
+				local raw = hexBox.Text:gsub("%s+", "")
+				if raw:sub(1, 1) ~= "#" then raw = "#" .. raw end
+				local ok, c = pcall(Color3.fromHex, raw)
+				if ok and typeof(c) == "Color3" then
+					hue, sat, val = c:ToHSV()
+					apply(false)
+				end
+				hexBox.Text = "#" .. hexStr()
+				hexBox.TextColor3 = C.white
+			end)
+			on(copyBtn.Activated, function()
+				local hx = "#" .. hexStr()
+				if setclipboard then
+					local ok = pcall(setclipboard, hx)
+					copyLabel.Text = ok and "Copied" or "Failed"
+				else
+					copyLabel.Text = "No clip"
+				end
+				task.delay(1.2, function()
+					if copyLabel.Parent then copyLabel.Text = "Copy" end
+				end)
+			end)
+
+			addPainter(btn, function()
+				btnStroke.Color = C.line
+				swStroke.Color = C.line
+				btnText.TextColor3 = C.white
+			end)
+			addPainter(hexBox, function()
+				hexBox.BackgroundColor3 = C.ctl
+				hexStroke.Color = C.line
+				hexBox.TextColor3 = C.white
+			end)
+			addPainter(copyBtn, function()
+				copyBtn.BackgroundColor3 = C.ctl
+				copyStroke.Color = C.line
+				copyLabel.TextColor3 = C.white
+			end)
+
+			if id then
+				register(id, "color", {
+					name = name,
+					get = function() return "#" .. hexStr() end,
+					key = function() return "#" .. hexStr() .. ":" .. string.format("%.2f", alpha) end,
+					extraGet = function() return alpha end,
+					set = function(v, extra)
+						local c, a
+						if typeof(v) == "Color3" then
+							c = v
+						elseif type(v) == "string" then
+							local hs, as_ = v:match("^(#[%x]+):([%d%.]+)$")
+							if hs then v, a = hs, tonumber(as_) end
+							local ok, res = pcall(Color3.fromHex, v)
+							if ok then c = res end
+						end
+						if c then hue, sat, val = c:ToHSV() end
+						if extra ~= nil then
+							alpha = math.clamp(tonumber(extra) or alpha, 0, 1)
+						elseif a ~= nil then
+							alpha = math.clamp(a, 0, 1)
+						end
+						apply(true)
+					end,
+				})
+			end
+			on(btn.Activated, function() popup.toggle() end)
+			apply(true)
+
+			local ctrl = {
+				f = outer, inner = inner, nameLabel = nameLabel, descLabel = descLabel,
+				methods = {
+					SetTransparency = function(self, t)
+						alpha = math.clamp(tonumber(t) or alpha, 0, 1)
+						apply(false)
+					end,
+					GetTransparency = function(self) return alpha end,
+					SetColor = function(self, c)
+						if typeof(c) == "Color3" then
+							hue, sat, val = c:ToHSV()
+							apply(false)
+						end
+					end,
+				},
+			}
+			finishCtrl(ctrl, card, name, o.Description, o)
+			return ctrl
 		end
-		if o.Description and o.Description ~= "" then
+
+		-- ===================== input =====================
+		local function createInput(card, id, name, o)
+			local textarea = o.Type == "Textarea" or o.Type == "TextArea" or o.MultiLine == true
+			local value = o.Default ~= nil and tostring(o.Default) or ""
+			local placeholder = tostring(o.Placeholder or "")
+			local outer, inner, nameLabel, descLabel, tb
+			if textarea then
+				local hasDesc = o.Description and o.Description ~= ""
+				local boxY = hasDesc and (TOUCH and 40 or 32) or 22
+				local boxH = tonumber(o.Height) or (TOUCH and 84 or 68)
+				outer, inner = rowBase(card, boxY + boxH + 2)
+				nameLabel = label(inner, name, 13, C.white, SEMI, { Position = UDim2.fromOffset(0, ROW_NAME_Y), Size = UDim2.new(1, 0, 0, 17) })
+				if hasDesc then
+					descLabel = label(inner, o.Description, 11, C.mid, nil, { Position = UDim2.fromOffset(0, ROW_DESC_Y), Size = UDim2.new(1, 0, 0, 14) })
+				end
+				local box = new("Frame", { Position = UDim2.fromOffset(0, boxY), Size = UDim2.new(1, 0, 0, boxH), BackgroundColor3 = C.ctl, Parent = inner })
+				corner(box, 7)
+				local boxStroke = stroke(box, C.line)
+				tb = TextInput(box, placeholder, 12, { Position = UDim2.fromOffset(8, 7), Size = UDim2.new(1, -16, 1, -12), MultiLine = true }, o.MaxLength)
+				on(tb.Focused, function() tween(boxStroke, { Color = C.light }, FAST) end)
+				on(tb.FocusLost, function() tween(boxStroke, { Color = C.line }, FAST) end)
+				addPainter(inner, function()
+					nameLabel.TextColor3 = C.white
+					if descLabel then descLabel.TextColor3 = C.mid end
+					box.BackgroundColor3 = C.ctl
+					boxStroke.Color = C.line
+				end)
+			else
+				outer, inner = rowBase(card, ROW)
+				nameLabel, descLabel = textBlock(inner, name, o.Description, IN_W + 10)
+				local box = new("Frame", { Size = UDim2.fromOffset(IN_W, IN_H), AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, 0, 0.5, 0), BackgroundColor3 = C.ctl, ClipsDescendants = true, Parent = inner })
+				corner(box, 7)
+				local boxStroke = stroke(box, C.line)
+				tb = TextInput(box, placeholder, 12, { Position = UDim2.fromOffset(8, 0), Size = UDim2.new(1, -16, 1, 0) }, o.MaxLength)
+				on(tb.Focused, function() tween(boxStroke, { Color = C.light }, FAST) end)
+				on(tb.FocusLost, function() tween(boxStroke, { Color = C.line }, FAST) end)
+				addPainter(inner, function()
+					nameLabel.TextColor3 = C.white
+					if descLabel then descLabel.TextColor3 = C.mid end
+					box.BackgroundColor3 = C.ctl
+					boxStroke.Color = C.line
+				end)
+			end
+			tb.Text = value
+			on(tb:GetPropertyChangedSignal("Text"), function() value = tb.Text end)
+			if id then
+				register(id, "text", {
+					name = name,
+					get = function() return value end,
+					set = function(v)
+						value = tostring(v or "")
+						if tb.Text ~= value then tb.Text = value end
+					end,
+				})
+			end
+			on(tb.FocusLost, function()
+				value = tb.Text
+				if id then logFlag(id) end
+			end)
+			local ctrl = { f = outer, inner = inner, nameLabel = nameLabel, descLabel = descLabel }
+			finishCtrl(ctrl, card, name, o.Description, o)
+			return ctrl
+		end
+
+		-- ===================== keybinds =====================
+		binds = {}
+		bindingRec = nil
+		local keyFloatRoot
+		if TOUCH then
+			keyFloatRoot = new("Frame", { AnchorPoint = Vector2.new(1, 0.5), Size = UDim2.fromOffset(110, 0), AutomaticSize = Enum.AutomaticSize.Y, BackgroundTransparency = 1, ZIndex = 60, Parent = gui })
+			list(keyFloatRoot, 6, false, { HorizontalAlignment = Enum.HorizontalAlignment.Right, VerticalAlignment = Enum.VerticalAlignment.Center })
+			local v = viewport()
+			keyFloatRoot.Position = UDim2.fromOffset(v.X - 6, math.floor(v.Y * 0.58))
+		end
+
+		local function refreshFloat(rec)
+			if not TOUCH or not rec or rec.menu then return end
+			local f = rec.floatFrame
+			if rec.key == nil or rec.key == "" then
+				if f then f.Visible = false end
+				return
+			end
+			if not f then
+				if not keyFloatRoot then return end
+				f = new("TextButton", { Size = UDim2.fromOffset(56, 40), BackgroundColor3 = C.ctl, Parent = keyFloatRoot })
+				corner(f, 8)
+				local st = stroke(f, C.line)
+				local lbl = label(f, "", 12, C.white, SEMI, { Size = UDim2.fromScale(1, 1), TextXAlignment = Enum.TextXAlignment.Center })
+				rec.floatFrame = f
+				rec.floatState = { st = st, lbl = lbl }
+				local function paint()
+					local on = rec.toggleMode and rec.state
+					f.BackgroundColor3 = C[on and "white" or "ctl"]
+					st.Color = on and C.white or C.line
+					lbl.TextColor3 = on and C.bg or C.white
+				end
+				rec.paintFloat = paint
+				addPainter(f, paint)
+				local sc = new("UIScale", { Parent = f })
+				on(f.MouseButton1Down, function() tween(sc, { Scale = 0.92 }, FAST) end)
+				on(f.MouseButton1Up, function() tween(sc, { Scale = 1 }, FAST) end)
+				on(f.Activated, function() rec.trigger() end)
+				paint()
+			end
+			f.Visible = true
+			f.Size = UDim2.fromOffset(math.clamp(math.ceil(textWidth(rec.key, 12, SEMI)) + 20, 44, 112), 40)
+			rec.floatState.lbl.Text = rec.key
+			rec.paintFloat()
+		end
+
+		local function refreshBindBtn(rec)
+			if rec.btn then
+				if bindingRec == rec then
+					rec.btnLabel.Text = TOUCH and "Tap to cancel..." or "Press a key..."
+					rec.btnLabel.TextColor3 = C.light
+					rec.btnStroke.Color = C.light
+				else
+					rec.btnLabel.Text = rec.key or "None"
+					rec.btnLabel.TextColor3 = rec.key and C.white or C.mid
+					rec.btnStroke.Color = C.line
+				end
+			end
+			refreshFloat(rec)
+			if refreshHud then refreshHud() end
+		end
+
+		function cancelBind()
+			local rec = bindingRec
+			if not rec then return end
+			bindingRec = nil
+			refreshBindBtn(rec)
+		end
+
+		function commitBind(rec, key)
+			bindingRec = nil
+			rec.key = key
+			refreshBindBtn(rec)
+			if rec.id then logFlag(rec.id) end
+			if notifFlag then notify(rec.name, "Bound to " .. key, "info", false) end
+		end
+
+		local function startBind(rec)
+			if rec.locked then return end
+			if bindingRec == rec then
+				cancelBind()
+				return
+			end
+			if bindingRec then cancelBind() end
+			bindingRec = rec
+			refreshBindBtn(rec)
+		end
+
+		local function createKeybind(card, id, name, o)
+			local menu = o.Menu == true
+			local rec = {
+				id = id, name = name, menu = menu, key = nil,
+				toggleMode = o.Toggle == true, state = false, locked = false,
+				callback = o.Callback,
+			}
+			local defKey = o.Default or o.Key or o.DefaultKey
+			if menu and (defKey == nil) then defKey = options.MenuKey or "RightShift" end
+			if defKey ~= nil and defKey ~= "" and defKey ~= "None" then rec.key = tostring(defKey) end
+			function rec.trigger()
+				if rec.locked then return end
+				if rec.menu then
+					if cloudOpen then return end
+					if hidden then setHidden(false) else setHidden(true) end
+					return
+				end
+				if rec.key == nil or rec.key == "" then return end
+				if rec.toggleMode then rec.state = not rec.state end
+				if rec.paintFloat then rec.paintFloat() end
+				if rec.callback then
+					if rec.toggleMode then
+						fork(rec.callback, rec.state)
+					else
+						fork(rec.callback)
+					end
+				end
+			end
+
+			local outer, inner = rowBase(card, ROW)
+			local nameLabel, descLabel = textBlock(inner, name, o.Description, KB_W + 10)
+			local btn = new("TextButton", { Size = UDim2.fromOffset(KB_W, KB_H), AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, 0, 0.5, 0), BackgroundColor3 = C.ctl, Parent = inner })
+			corner(btn, 7)
+			local btnStroke = stroke(btn, C.line)
+			pressable(btn, "ctl", "hover")
+			local kbIcon = icon("keyboard", 14, C.mid, btn, { AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, 8, 0.5, 0) })
+			local btnLabel = label(btn, "", 12, C.white, SEMI, { Position = UDim2.fromOffset(28, 0), Size = UDim2.new(1, -34, 1, 0) })
+			rec.btn, rec.btnLabel, rec.btnStroke, rec.kbIcon = btn, btnLabel, btnStroke, kbIcon
+			rec.nameLabel, rec.descLabel = nameLabel, descLabel
+			binds[#binds + 1] = rec
+
+			if id then
+				register(id, "bind", {
+					name = name,
+					menu = menu,
+					get = function() return rec.key or "None" end,
+					set = function(v)
+						if v == nil or v == "" or v == "None" or v == false then rec.key = nil else rec.key = tostring(v) end
+						if bindingRec == rec then bindingRec = nil end
+						refreshBindBtn(rec)
+					end,
+				})
+			end
+
+			on(btn.Activated, function()
+				if bindingRec == rec then cancelBind() return end
+				startBind(rec)
+			end)
+			on(btn.MouseButton2Click, function()
+				if bindingRec == rec then cancelBind() return end
+				rec.key = nil
+				refreshBindBtn(rec)
+				if id then logFlag(id) end
+			end)
+			addPainter(btn, function()
+				if bindingRec ~= rec then
+					kbIcon.ImageColor3 = C.mid
+					rec.btnLabel.TextColor3 = rec.key and C.white or C.mid
+					rec.btnStroke.Color = C.line
+				else
+					kbIcon.ImageColor3 = C.light
+				end
+			end)
+			refreshBindBtn(rec)
+
+			local ctrl = {
+				f = outer, inner = inner, nameLabel = nameLabel, descLabel = descLabel,
+				hasFlagCallback = true,
+				flagCallback = o.Changed,
+				onLocked = function(l) rec.locked = l end,
+			}
+			finishCtrl(ctrl, card, name, o.Description, o, rec.key or "")
+			if o.Callback and rec.menu and defKey ~= nil then
+				-- pressing the menu key must toggle the UI, not the callback
+			end
+			return ctrl
+		end
+
+		-- ===================== separator / space =====================
+		local function AddSeparator(card, text)
+			card.n += 1
+			text = text ~= nil and tostring(text) or ""
+			local outer = new("Frame", { Size = UDim2.new(1, 0, 0, text ~= "" and 22 or 12), BackgroundTransparency = 1, Parent = card.body })
+			local line = new("Frame", { BackgroundColor3 = C.line, Size = UDim2.new(1, 0, 0, 1), AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, 0, 0.5, 0), Parent = outer })
+			local textLabel
+			if text ~= "" then
+				local tw = math.ceil(textWidth(text, 11, SEMI)) + 16
+				textLabel = label(outer, text, 11, C.mid, SEMI, { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(tw, 16), TextXAlignment = Enum.TextXAlignment.Center, BackgroundColor3 = C.bg })
+				corner(textLabel, 4)
+			end
+			addPainter(outer, function()
+				line.BackgroundColor3 = C.line
+				if textLabel then
+					textLabel.TextColor3 = C.mid
+					textLabel.BackgroundColor3 = C.bg
+				end
+			end)
+			addItem(card, { widget = outer, sep = true, text = text:lower(), label = textLabel or line })
+			return outer
+		end
+
+		local function AddSpace(card, px)
+			card.n += 1
+			px = tonumber(px) or 8
+			local outer = new("Frame", { Size = UDim2.new(1, 0, 0, math.max(0, px - 6)), BackgroundTransparency = 1, Parent = card.body })
+			addItem(card, { widget = outer, sep = true, text = "" })
+			return outer
+		end
+
+		-- ===================== paragraph =====================
+		local function createParagraph(card, id, name, o)
+			local outer = new("Frame", { Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, BackgroundTransparency = 1, Parent = card.body })
+			local inner = new("Frame", { Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, BackgroundTransparency = 1, Parent = outer })
+			list(inner, 4)
+			local title = o.Title ~= nil and tostring(o.Title) or (o.Name or "")
+			local desc = o.Description or o.Content or o.Text or ""
+			local order = 0
+			local titleLabel, descLabel
+			local hasIc = o.Icon ~= nil and (externalIcon(o.Icon) ~= nil or ICONS[o.Icon] ~= nil or ALIAS[o.Icon] ~= nil)
+			if hasIc then
+				order += 1
+				local head = new("Frame", { Size = UDim2.new(1, 0, 0, 18), BackgroundTransparency = 1, LayoutOrder = order, Parent = inner })
+				local ic = icon(o.Icon, 15, C.iconDim, head, { Position = UDim2.fromOffset(0, 1) })
+				addPainter(head, function() ic.ImageColor3 = C.iconDim end)
+				titleLabel = label(head, title, 13, C.white, SEMI, { Position = UDim2.fromOffset(22, 0), Size = UDim2.new(1, -22, 1, 0) })
+			else
+				order += 1
+				titleLabel = label(inner, title, 13, C.white, SEMI, { Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, TextWrapped = true, LayoutOrder = order })
+			end
+			if desc ~= "" then
+				order += 1
+				descLabel = label(inner, tostring(desc), 12, C.mid, nil, { Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, TextWrapped = true, LayoutOrder = order })
+			end
+			addPainter(inner, function()
+				titleLabel.TextColor3 = C.white
+				if descLabel then descLabel.TextColor3 = C.mid end
+			end)
+			local buttons = o.Buttons
+			if type(buttons) == "table" and #buttons > 0 then
+				order += 1
+				local row = new("Frame", { Size = UDim2.new(1, 0, 0, BTN_H), BackgroundTransparency = 1, LayoutOrder = order, Parent = inner })
+				list(row, 6, true, { VerticalAlignment = Enum.VerticalAlignment.Center })
+				for i, bdef in buttons do
+					local bname = tostring(bdef.Name or bdef.Title or bdef.Text or ("Button " .. i))
+					local variant = tostring(bdef.Variant or "Secondary")
+					local hasBIc = bdef.Icon ~= nil and (externalIcon(bdef.Icon) ~= nil or ICONS[bdef.Icon] ~= nil or ALIAS[bdef.Icon] ~= nil)
+					local iconW = hasBIc and 22 or 0
+					local bw = math.max(56, math.ceil(textWidth(bname, 12, SEMI)) + 22 + iconW)
+					local b = new("TextButton", { Size = UDim2.fromOffset(bw, BTN_H), LayoutOrder = i, BackgroundColor3 = C.ctl, Parent = row })
+					corner(b, 7)
+					local bStroke = stroke(b, C.line)
+					local lbl, bIc
+					if hasBIc then
+						bIc = icon(bdef.Icon, 14, C.white, b, { Position = UDim2.fromOffset(10, (BTN_H - 14) / 2) })
+						lbl = label(b, bname, 12, C.white, SEMI, { Position = UDim2.fromOffset(28, 0), Size = UDim2.new(0, bw - 30, 1, 0) })
+					else
+						lbl = label(b, bname, 12, C.white, SEMI, { Size = UDim2.fromScale(1, 1), TextXAlignment = Enum.TextXAlignment.Center })
+					end
+					local primary = variant == "Primary" or variant == "Accent" or variant == "Blue" or variant == "Brand"
+					local destructive = variant == "Destructive" or variant == "Danger" or variant == "Red"
+					local ghost = variant == "Ghost" or variant == "Transparent"
+					local function paintBtn()
+						if primary then
+							b.BackgroundColor3 = C.white
+							b.BackgroundTransparency = 0
+							bStroke.Transparency = 1
+							lbl.TextColor3 = C.bg
+							if bIc then bIc.ImageColor3 = C.bg end
+						elseif destructive then
+							b.BackgroundColor3 = C.redbg
+							b.BackgroundTransparency = 0
+							bStroke.Transparency = 1
+							lbl.TextColor3 = C.red
+							if bIc then bIc.ImageColor3 = C.red end
+						elseif ghost then
+							b.BackgroundColor3 = C.ctl
+							b.BackgroundTransparency = 1
+							bStroke.Transparency = 1
+							lbl.TextColor3 = C.mid
+							if bIc then bIc.ImageColor3 = C.mid end
+						else
+							b.BackgroundColor3 = C.ctl
+							b.BackgroundTransparency = 0
+							bStroke.Transparency = 0
+							bStroke.Color = C.line
+							lbl.TextColor3 = C.white
+							if bIc then bIc.ImageColor3 = C.white end
+						end
+					end
+					paintBtn()
+					addPainter(b, paintBtn)
+					local sc = new("UIScale", { Parent = b })
+					on(b.MouseButton1Down, function() tween(sc, { Scale = 0.94 }, FAST) end)
+					on(b.MouseButton1Up, function() tween(sc, { Scale = 1 }, FAST) end)
+					on(b.Activated, function() if bdef.Callback then fork(bdef.Callback) end end)
+				end
+			end
+			local ctrl = { f = outer, inner = inner, nameLabel = titleLabel, descLabel = descLabel, autoHeight = true }
+			finishCtrl(ctrl, card, title ~= "" and title or name, desc ~= "" and tostring(desc) or nil, o)
+			return ctrl
+		end
+
+		-- ===================== progress bar =====================
+		local function createProgressBar(card, id, name, o)
+			local hasDesc = o.Description ~= nil and o.Description ~= ""
+			local barY = hasDesc and (TOUCH and 40 or 30) or (TOUCH and 26 or 21)
+			local rowH = barY + 14
+			local outer, inner = rowBase(card, rowH)
+			local nameLabel, descLabel = textBlock(inner, name, o.Description, 76)
+			local min, max = tonumber(o.Min) or 0, tonumber(o.Max) or 100
+			if min > max then min, max = max, min end
+			if max == min then max = min + 1 end
+			local value = math.clamp(tonumber(o.Value) or tonumber(o.Default) or min, min, max)
+			local showValue = o.ShowValue ~= false
+			local displayMode = o.DisplayMode or "Percent"
+			local format = o.Format
+			local animate = o.Animate ~= false
+			local indeterminate = o.Indeterminate == true
+			local speed = tonumber(o.Speed) or 0.55
+			local indetText = o.IndeterminateText or "..."
+			local valueLabel = label(inner, "", 12, C.mid, SEMI, { AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, 0, 0, ROW_NAME_Y), Size = UDim2.fromOffset(120, 16), TextXAlignment = Enum.TextXAlignment.Right })
+			valueLabel.Visible = showValue
+			local track = new("Frame", { Position = UDim2.fromOffset(0, barY), Size = UDim2.new(1, 0, 0, 6), BackgroundColor3 = C.track, ClipsDescendants = true, Parent = inner })
+			corner(track, 3)
+			local fill = new("Frame", { Size = UDim2.fromScale(0, 1), BackgroundColor3 = C.white, Parent = track })
+			corner(fill, 3)
+			local indetT = 0
+			local function indetStep(dt)
+				if not indeterminate or track.Parent == nil then
+					steppers[indetStep] = nil
+					return
+				end
+				indetT = (indetT + dt * speed) % 1
+				local w = 0.34
+				fill.Size = UDim2.fromScale(w, 1)
+				fill.Position = UDim2.fromScale(indetT * (1 - w), 0)
+			end
+			local function fmtValue()
+				if format ~= nil then
+					if type(format) == "function" then return tostring(format(value)) end
+					local ok, res = pcall(string.format, format, value)
+					return ok and res or tostring(value)
+				end
+				if displayMode == "Value" then return tostring(math.floor(value * 100 + 0.5) / 100) end
+				local p = (value - min) / (max - min) * 100
+				return tostring(math.floor(p + 0.5)) .. "%"
+			end
+			local function sync(animated)
+				valueLabel.Visible = showValue
+				valueLabel.Text = indeterminate and indetText or fmtValue()
+				if indeterminate then
+					killTweens(fill)
+					steppers[indetStep] = true
+				else
+					steppers[indetStep] = nil
+					fill.Position = UDim2.fromScale(0, 0)
+					local r = math.clamp((value - min) / (max - min), 0, 1)
+					if animated and animate then
+						tween(fill, { Size = UDim2.fromScale(r, 1) }, DUR)
+					else
+						killTweens(fill)
+						fill.Size = UDim2.fromScale(r, 1)
+					end
+				end
+			end
+			addPainter(inner, function()
+				track.BackgroundColor3 = C.track
+				fill.BackgroundColor3 = C.white
+				valueLabel.TextColor3 = C.mid
+			end)
+			if id then
+				register(id, "number", {
+					name = name,
+					get = function() return value end,
+					set = function(v)
+						value = math.clamp(tonumber(v) or value, min, max)
+						sync(true)
+					end,
+				})
+			end
+			sync(false)
+			local ctrl = {
+				f = outer, inner = inner, nameLabel = nameLabel, descLabel = descLabel,
+				methods = {
+					SetValue = function(self, v)
+						value = math.clamp(tonumber(v) or value, min, max)
+						sync(true)
+					end,
+					GetValue = function(self) return value end,
+					SetMin = function(self, v)
+						min = tonumber(v) or min
+						if min >= max then max = min + 1 end
+						value = math.clamp(value, min, max)
+						sync(true)
+					end,
+					SetMax = function(self, v)
+						max = tonumber(v) or max
+						if max <= min then max = min + 1 end
+						value = math.clamp(value, min, max)
+						sync(true)
+					end,
+					SetIndeterminate = function(self, b)
+						indeterminate = b == true
+						sync(true)
+					end,
+					SetDisplayMode = function(self, m)
+						displayMode = tostring(m or "Percent")
+						sync(false)
+					end,
+					SetFormat = function(self, f)
+						format = f
+						sync(false)
+					end,
+					SetShowValue = function(self, b)
+						showValue = b ~= false
+						valueLabel.Visible = showValue
+					end,
+				},
+			}
+			finishCtrl(ctrl, card, name, o.Description, o)
+			return ctrl
+		end
+
+		-- ===================== code block =====================
+		local function createCode(card, id, name, o)
+			local code = tostring(o.Code or o.Content or o.Text or "")
+			local maxH = tonumber(o.MaxHeight) or 170
+			local outer = new("Frame", { Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, BackgroundTransparency = 1, Parent = card.body })
+			local inner = new("Frame", { Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, BackgroundTransparency = 1, Parent = outer })
+			list(inner, 6)
+			local title = o.Title ~= nil and tostring(o.Title) or ""
+			local order = 0
+			local titleLabel, descLabel
+			if title ~= "" or o.Copy ~= false then
+				order += 1
+				local head = new("Frame", { Size = UDim2.new(1, 0, 0, 20), BackgroundTransparency = 1, LayoutOrder = order, Parent = inner })
+				local hasIc = o.Icon ~= nil and (externalIcon(o.Icon) ~= nil or ICONS[o.Icon] ~= nil or ALIAS[o.Icon] ~= nil)
+				if hasIc then icon(o.Icon, 15, C.iconDim, head, { Position = UDim2.fromOffset(0, 2) }) end
+				titleLabel = label(head, title, 13, C.white, SEMI, { Position = UDim2.fromOffset(hasIc and 22 or 0, 0), Size = UDim2.new(1, -70, 1, 0) })
+				if o.Copy ~= false then
+					local cp = new("TextButton", { Size = UDim2.fromOffset(56, 20), AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, 0, 0.5, 0), BackgroundColor3 = C.ctl, Parent = head })
+					corner(cp, 5)
+					local cpStroke = stroke(cp, C.line)
+					local cpLabel = label(cp, "Copy", 11, C.white, SEMI, { Size = UDim2.fromScale(1, 1), TextXAlignment = Enum.TextXAlignment.Center })
+					on(cp.Activated, function()
+						local ok = false
+						if setclipboard then ok = pcall(setclipboard, code) end
+						cpLabel.Text = ok and "Copied" or "Failed"
+						task.delay(1.2, function()
+							if cpLabel.Parent then cpLabel.Text = "Copy" end
+						end)
+					end)
+					addPainter(cp, function()
+						cp.BackgroundColor3 = C.ctl
+						cpStroke.Color = C.line
+						cpLabel.TextColor3 = C.white
+					end)
+				end
+			end
+			if o.Description and o.Description ~= "" then
+				order += 1
+				descLabel = label(inner, o.Description, 11, C.mid, nil, { Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, TextWrapped = true, LayoutOrder = order })
+			end
+			local boxH = 60
 			order += 1
-			descLabel = label(inner, o.Description, 11, C.mid, nil, { Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, TextWrapped = true, LayoutOrder = order })
+			local box = new("Frame", { Size = UDim2.new(1, 0, 0, boxH), BackgroundColor3 = C.ctl, ClipsDescendants = true, LayoutOrder = order, Parent = inner })
+			corner(box, 7)
+			local boxStroke = stroke(box, C.line)
+			local sf = scrollArea(box, { ScrollingDirection = Enum.ScrollingDirection.XY, AutomaticCanvasSize = Enum.AutomaticSize.XY })
+			local codeLabel = new("TextLabel", { Text = code, TextSize = 12, FontFace = mono(), TextColor3 = C.light, TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Top, Size = UDim2.new(0, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.XY, Position = UDim2.fromOffset(10, 8), Parent = sf })
+			local function layout()
+				local lines = 1
+				for _ in code:gmatch("\n") do lines += 1 end
+				boxH = math.clamp(lines * 16 + 18, 40, maxH)
+				box.Size = UDim2.new(1, 0, 0, boxH)
+			end
+			layout()
+			if titleLabel then
+				addPainter(titleLabel, function() titleLabel.TextColor3 = C.white end)
+			end
+			if descLabel then
+				addPainter(descLabel, function() descLabel.TextColor3 = C.mid end)
+			end
+			addPainter(box, function()
+				box.BackgroundColor3 = C.ctl
+				boxStroke.Color = C.line
+				codeLabel.TextColor3 = C.light
+			end)
+			local ctrl = {
+				f = outer, inner = inner, nameLabel = titleLabel, descLabel = descLabel, autoHeight = true,
+				methods = {
+					Set = function(self, v)
+						code = tostring(v or "")
+						codeLabel.Text = code
+						layout()
+					end,
+					Get = function(self) return code end,
+				},
+			}
+			ctrl.fixedNameWidth = true
+			ctrl.title = title ~= "" and title or name
+			ctrl.desc = o.Description or ""
+			ctrl.item = addItem(card, { widget = outer, label = titleLabel, desc = descLabel, text = ((title ~= "" and title or name) .. " " .. (o.Description or "") .. " " .. code:sub(1, 200)):lower() })
+			return ctrl
 		end
-		local boxH = 60
-		order += 1
-		local box = new("Frame", { Size = UDim2.new(1, 0, 0, boxH), BackgroundColor3 = C.ctl, ClipsDescendants = true, LayoutOrder = order, Parent = inner })
-		corner(box, 7)
-		local boxStroke = stroke(box, C.line)
-		local sf = scrollArea(box, { ScrollingDirection = Enum.ScrollingDirection.XY, AutomaticCanvasSize = Enum.AutomaticSize.XY })
-		local codeLabel = new("TextLabel", { Text = code, TextSize = 12, FontFace = mono(), TextColor3 = C.light, TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Top, Size = UDim2.new(0, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.XY, Position = UDim2.fromOffset(10, 8), Parent = sf })
-		local function layout()
-			local lines = 1
-			for _ in code:gmatch("\n") do lines += 1 end
-			boxH = math.clamp(lines * 16 + 18, 40, maxH)
-			box.Size = UDim2.new(1, 0, 0, boxH)
-		end
-		layout()
-		if titleLabel then
-			addPainter(titleLabel, function() titleLabel.TextColor3 = C.white end)
-		end
-		if descLabel then
-			addPainter(descLabel, function() descLabel.TextColor3 = C.mid end)
-		end
-		addPainter(box, function()
-			box.BackgroundColor3 = C.ctl
-			boxStroke.Color = C.line
-			codeLabel.TextColor3 = C.light
-		end)
-		local ctrl = {
-			f = outer, inner = inner, nameLabel = titleLabel, descLabel = descLabel, autoHeight = true,
-			methods = {
-				Set = function(self, v)
-					code = tostring(v or "")
-					codeLabel.Text = code
-					layout()
-				end,
-				Get = function(self) return code end,
-			},
-		}
-		ctrl.fixedNameWidth = true
-		ctrl.title = title ~= "" and title or name
-		ctrl.desc = o.Description or ""
-		ctrl.item = addItem(card, { widget = outer, label = titleLabel, desc = descLabel, text = ((title ~= "" and title or name) .. " " .. (o.Description or "") .. " " .. code:sub(1, 200)):lower() })
-		return ctrl
-	end
 
-	-- ===================== element factories =====================
-	local function prep(name, o)
-		if type(name) == "table" then
-			o = name
-			name = o.Name or o.Title or "Element"
+		-- ===================== element factories =====================
+		local function prep(name, o)
+			if type(name) == "table" then
+				o = name
+				name = o.Name or o.Title or "Element"
+			end
+			o = table.clone(o or {})
+			if name ~= nil then o.Name = tostring(name) end
+			return o.Name, o
 		end
-		o = table.clone(o or {})
-		if name ~= nil then o.Name = tostring(name) end
-		return o.Name, o
-	end
 
-	local function AddToggle(card, name, o)
-		name, o = prep(name, o)
-		if o.Type == "Checkbox" or o.Type == "CheckBox" then
+		local function AddToggle(card, name, o)
+			name, o = prep(name, o)
+			if o.Type == "Checkbox" or o.Type == "CheckBox" then
+				return (build(card, o, function(id, nm, oo) return createCheck(card, id, nm, oo) end))
+			end
+			return (build(card, o, function(id, nm, oo) return createToggle(card, id, nm, oo) end))
+		end
+
+		local function AddCheckbox(card, name, o)
+			name, o = prep(name, o)
+			o.Type = "Checkbox"
 			return (build(card, o, function(id, nm, oo) return createCheck(card, id, nm, oo) end))
 		end
-		return (build(card, o, function(id, nm, oo) return createToggle(card, id, nm, oo) end))
-	end
 
-	local function AddCheckbox(card, name, o)
-		name, o = prep(name, o)
-		o.Type = "Checkbox"
-		return (build(card, o, function(id, nm, oo) return createCheck(card, id, nm, oo) end))
-	end
-
-	local function AddSlider(card, name, o)
-		name, o = prep(name, o)
-		return (build(card, o, function(id, nm, oo) return createSlider(card, id, nm, oo) end))
-	end
-
-	local function AddDropdown(card, name, o)
-		name, o = prep(name, o)
-		return (build(card, o, function(id, nm, oo) return createDropdown(card, id, nm, oo) end))
-	end
-
-	local function AddColorPicker(card, name, o)
-		name, o = prep(name, o)
-		return (build(card, o, function(id, nm, oo) return createColorPicker(card, id, nm, oo) end))
-	end
-
-	local function AddInput(card, name, o)
-		name, o = prep(name, o)
-		return (build(card, o, function(id, nm, oo) return createInput(card, id, nm, oo) end))
-	end
-
-	local function AddKeybind(card, name, o)
-		name, o = prep(name, o)
-		return (build(card, o, function(id, nm, oo) return createKeybind(card, id, nm, oo) end))
-	end
-
-	local function AddButton(card, name, o)
-		name, o = prep(name, o)
-		o._noFlag = true
-		return (build(card, o, function(id, nm, oo) return createButton(card, id, nm, oo) end))
-	end
-
-	local function AddParagraph(card, name, o)
-		name, o = prep(name, o)
-		o._noFlag = true
-		return (build(card, o, function(id, nm, oo) return createParagraph(card, id, nm, oo) end))
-	end
-
-	local function AddProgressBar(card, name, o)
-		name, o = prep(name, o)
-		return (build(card, o, function(id, nm, oo) return createProgressBar(card, id, nm, oo) end))
-	end
-
-	local function AddCode(card, name, o)
-		name, o = prep(name, o)
-		o._noFlag = true
-		return (build(card, o, function(id, nm, oo) return createCode(card, id, nm, oo) end))
-	end
-
-	local function wrapCard(card)
-		local w = {}
-		w.Card = card
-		function w:AddToggle(name, o) return AddToggle(card, name, o) end
-		function w:AddCheckbox(name, o) return AddCheckbox(card, name, o) end
-		function w:AddSlider(name, o) return AddSlider(card, name, o) end
-		function w:AddDropdown(name, o) return AddDropdown(card, name, o) end
-		function w:AddColorPicker(name, o) return AddColorPicker(card, name, o) end
-		function w:AddInput(name, o) return AddInput(card, name, o) end
-		function w:AddKeybind(name, o) return AddKeybind(card, name, o) end
-		function w:AddButton(name, o) return AddButton(card, name, o) end
-		function w:AddSeparator(text) return AddSeparator(card, text) end
-		function w:AddDivider(text) return AddSeparator(card, text) end
-		function w:AddSpace(px) return AddSpace(card, px) end
-		function w:AddParagraph(name, o) return AddParagraph(card, name, o) end
-		function w:AddProgressBar(name, o) return AddProgressBar(card, name, o) end
-		function w:AddCode(name, o) return AddCode(card, name, o) end
-		function w:SetTitle(t)
-			t = tostring(t or "")
-			card.titleLabel.Text = t
-			card.title = t
+		local function AddSlider(card, name, o)
+			name, o = prep(name, o)
+			return (build(card, o, function(id, nm, oo) return createSlider(card, id, nm, oo) end))
 		end
-		return w
+
+		local function AddDropdown(card, name, o)
+			name, o = prep(name, o)
+			return (build(card, o, function(id, nm, oo) return createDropdown(card, id, nm, oo) end))
+		end
+
+		local function AddColorPicker(card, name, o)
+			name, o = prep(name, o)
+			return (build(card, o, function(id, nm, oo) return createColorPicker(card, id, nm, oo) end))
+		end
+
+		local function AddInput(card, name, o)
+			name, o = prep(name, o)
+			return (build(card, o, function(id, nm, oo) return createInput(card, id, nm, oo) end))
+		end
+
+		local function AddKeybind(card, name, o)
+			name, o = prep(name, o)
+			return (build(card, o, function(id, nm, oo) return createKeybind(card, id, nm, oo) end))
+		end
+
+		local function AddButton(card, name, o)
+			name, o = prep(name, o)
+			o._noFlag = true
+			return (build(card, o, function(id, nm, oo) return createButton(card, id, nm, oo) end))
+		end
+
+		local function AddParagraph(card, name, o)
+			name, o = prep(name, o)
+			o._noFlag = true
+			return (build(card, o, function(id, nm, oo) return createParagraph(card, id, nm, oo) end))
+		end
+
+		local function AddProgressBar(card, name, o)
+			name, o = prep(name, o)
+			return (build(card, o, function(id, nm, oo) return createProgressBar(card, id, nm, oo) end))
+		end
+
+		local function AddCode(card, name, o)
+			name, o = prep(name, o)
+			o._noFlag = true
+			return (build(card, o, function(id, nm, oo) return createCode(card, id, nm, oo) end))
+		end
+
+		local function wrapCard(card)
+			local w = {}
+			w.Card = card
+			function w:AddToggle(name, o) return AddToggle(card, name, o) end
+			function w:AddCheckbox(name, o) return AddCheckbox(card, name, o) end
+			function w:AddSlider(name, o) return AddSlider(card, name, o) end
+			function w:AddDropdown(name, o) return AddDropdown(card, name, o) end
+			function w:AddColorPicker(name, o) return AddColorPicker(card, name, o) end
+			function w:AddInput(name, o) return AddInput(card, name, o) end
+			function w:AddKeybind(name, o) return AddKeybind(card, name, o) end
+			function w:AddButton(name, o) return AddButton(card, name, o) end
+			function w:AddSeparator(text) return AddSeparator(card, text) end
+			function w:AddDivider(text) return AddSeparator(card, text) end
+			function w:AddSpace(px) return AddSpace(card, px) end
+			function w:AddParagraph(name, o) return AddParagraph(card, name, o) end
+			function w:AddProgressBar(name, o) return AddProgressBar(card, name, o) end
+			function w:AddCode(name, o) return AddCode(card, name, o) end
+			function w:SetTitle(t)
+				t = tostring(t or "")
+				card.titleLabel.Text = t
+				card.title = t
+			end
+			return w
+		end
+
+		function addCard(page, o)
+			if type(o) == "string" then o = { Title = o } end
+			o = o or {}
+			local pg = pages[page]
+			if not pg then return nil end
+			local col
+			if o.Column == 2 or o.Column == "2" or o.Column == "right" or o.Side == "Right" or o.Side == "right" then
+				col = 2
+			elseif o.Column == 1 or o.Column == "1" or o.Column == "left" or o.Side == "Left" or o.Side == "left" then
+				col = 1
+			else
+				col = pg.counts[2] < pg.counts[1] and 2 or 1
+			end
+			return wrapCard(Card(page, col, o.Title or o.Name or "Card", o.Icon, o))
+		end
 	end
 
-	local function addCard(page, o)
-		if type(o) == "string" then o = { Title = o } end
-		o = o or {}
-		local pg = pages[page]
-		if not pg then return nil end
-		local col
-		if o.Column == 2 or o.Column == "2" or o.Column == "right" or o.Side == "Right" or o.Side == "right" then
-			col = 2
-		elseif o.Column == 1 or o.Column == "1" or o.Column == "left" or o.Side == "Left" or o.Side == "left" then
-			col = 1
-		else
-			col = pg.counts[2] < pg.counts[1] and 2 or 1
-		end
-		return wrapCard(Card(page, col, o.Title or o.Name or "Card", o.Icon, o))
-	end
 
 	-- ===================== floating panels (stat bar / watermark / keybind hud) =====================
 	local panels, panelState, showPanel, panelCfg = {}, {}, nil, {}
