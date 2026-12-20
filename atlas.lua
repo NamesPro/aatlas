@@ -24791,7 +24791,7 @@ local MI = {
 	safeTop = 0, safeBottom = TOUCH and 12 or 0, safeLeft = 0, safeRight = 0,
 	rowH = TOUCH and 40 or 32, ctrlH = TOUCH and 32 or 26, sideH = TOUCH and 52 or 43,
 	tabH = TOUCH and 34 or 30, tabC = TOUCH and 40 or 36, tabRowH = TOUCH and 38 or 30,
-	btnW = TOUCH and 32 or 27, btnH = TOUCH and 32 or 28, actionW = TOUCH and 272 or 300,
+	btnW = TOUCH and 32 or 27, btnH = TOUCH and 32 or 28, actionW = TOUCH and 272 or 263,
 	hudHeadH = TOUCH and 38 or 32, hudRowH = TOUCH and 22 or 18,
 }
 pcall(function()
@@ -25119,7 +25119,7 @@ end, function() recenter() end, function(x, y) return clampWindow(x, y) end)
 local logo = icon("logo", 18, C.white, top, { Position = UDim2.fromOffset(12, math.floor((TOP - 18) / 2)) })
 if options.Icon then IconLib.set(logo, options.Icon, C.white) end
 local function rich(t) return (tostring(t):gsub("&", "&amp;"):gsub("<", "&lt;"):gsub(">", "&gt;")) end
-local topTitle = label(top, "", 13, C.white, SEMI, { RichText = true, Position = UDim2.fromOffset(36, 0), Size = UDim2.new(1, -(36 + MI.actionW), 1, -1) })
+local topTitle = label(top, "", 13, C.white, SEMI, { RichText = true, Position = UDim2.fromOffset(36, 0), Size = UDim2.new(1, -(36 + MI.actionW + 8), 1, -1) })
 local function paintTitle()
 	local sub = options.Author or options.Subtitle
 	topTitle.Text = rich(options.Title or "Atlas") .. ((sub and sub ~= "") and (' <font color="#85858e" weight="Medium">' .. rich(sub) .. '</font>') or "")
@@ -25261,7 +25261,7 @@ local function notify(title, desc, kind, force, duration)
 	local k = KINDS[kind or "info"] or KINDS.info
 	title, desc = tostring(title or "Atlas"), tostring(desc or "")
 	duration = tonumber(duration) or 3.5
-	local dh = textWidth(desc, 12) > 262 and 32 or 17
+	local dh = math.max(17, math.ceil(math.max(1, textWidth(desc, 12) / 262)) * 16)
 	local t = { h = 56 + dh }
 	t.f = new("Frame", { Size = UDim2.fromOffset(290, t.h), Position = UDim2.fromOffset(0, -t.h), Parent = toastRoot })
 	t.card = new("Frame", { Size = UDim2.fromScale(1, 1), Position = UDim2.fromOffset(32, 0), BackgroundColor3 = C.bg, Parent = t.f })
@@ -25343,19 +25343,22 @@ local function Popup(anchor, width, height, onClose)
 		if openPopup ~= p then steppers[follow] = nil return end
 		local a, s, o = anchor.AbsolutePosition, anchor.AbsoluteSize, overlay.AbsolutePosition
 		local vx, vy = overlay.AbsoluteSize.X, overlay.AbsoluteSize.Y
+		local left, right = 8 + MI.safeLeft, vx - 8 - MI.safeRight
+		local top, bottom = 8 + MI.safeTop, vy - 8 - MI.safeBottom
 		local w, h = width * BASE, height * BASE
 		local x = a.X + s.X - o.X
 		local y = a.Y + s.Y + 4 - o.Y
-		if y + h > vy - 8 then y = a.Y - h - 4 - o.Y end
-		if y < 8 then y = 8 end
-		if y + h > vy - 8 then y = math.max(8, vy - 8 - h) end
-		if x < w + 8 then x = w + 8 end
-		if x > vx - 8 then x = vx - 8 end
-		if x - w < 8 then x = w + 8 end
-		layer.host.Position = UDim2.fromOffset(x, y)
+		if y + h > bottom then y = a.Y - h - 4 - o.Y end
+		if y < top then y = top end
+		if y + h > bottom then y = math.max(top, bottom - h) end
+		if x - w < left then x = left + w end
+		if x > right then x = right end
+		if x - w < left then x = left + w end
+		layer.host.Position = UDim2.fromOffset(math.floor(x), math.floor(y))
 	end
-	function p.resize(h)
+	function p.resize(h, w)
 		height = h
+		if w then width = w end
 		layer.host.Size = UDim2.fromOffset(width, h)
 		popScale.Scale = BASE
 	end
@@ -25471,7 +25474,7 @@ local function addTab(name, iconName)
 	local st = stroke(b)
 	st.Transparency = active and 0 or 1
 	local ic = icon(iconName, 17, active and C.white or C.mid, b, { Position = UDim2.fromOffset(padL, math.floor((MI.tabH - 17) / 2)) })
-	local tx = label(b, name, 13, C.white, SEMI, { Position = UDim2.fromOffset(textX, 0), Size = UDim2.new(0, wide, 1, 0), TextTransparency = active and 0 or 1 })
+	local tx = label(b, name, 13, C.white, SEMI, { Position = UDim2.fromOffset(textX, 0), Size = UDim2.new(0, math.max(1, wide - textX - (TOUCH and 10 or 8)), 1, 0), TextTransparency = active and 0 or 1 })
 	tabButtons[id] = { btn = b, stroke = st, icon = ic, text = tx, wide = wide }
 	local press = new("UIScale", { Parent = b })
 	on(b.Activated, function()
@@ -25559,23 +25562,29 @@ end
 
 local function row(card, name, desc, height, textX, reserve, badge)
 	card.n += 1
-	local f = new("Frame", { Size = UDim2.new(1, 0, 0, height or 32), LayoutOrder = card.n, Parent = card.body })
-	local outer = f
-	f = new("Frame", { Size = UDim2.fromScale(1, 1), Parent = outer })
-	card.items[#card.items + 1] = { f = outer, inner = f, match = true, state = 1, text = ((name or "") .. " " .. (desc or "") .. " " .. (badge or "")):lower(), sep = not name }
+	local outer = new("Frame", { Size = UDim2.new(1, 0, 0, height or 32), LayoutOrder = card.n, Parent = card.body })
+	local f = new("Frame", { Size = UDim2.fromScale(1, 1), Parent = outer })
+	local item = { f = outer, inner = f, match = true, state = 1, text = ((name or "") .. " " .. (desc or "") .. " " .. (badge or "")):lower(), sep = not name }
+	card.items[#card.items + 1] = item
 	if not name then return f end
 	textX = textX or 0
+	local nameW = 1 - textX - (reserve or 0)
 	local nameRow = new("Frame", { Position = UDim2.fromOffset(textX, 0), Size = UDim2.new(1, -textX - (reserve or 0), 0, 17), Parent = f })
 	list(nameRow, 6, true, { VerticalAlignment = Enum.VerticalAlignment.Center })
-	local n = label(nameRow, name, 13, C.text, nil, { Size = UDim2.fromOffset(math.ceil(textWidth(name, 13)) + 1, 17), LayoutOrder = 1 })
+	local badgeW = 0
+	if badge then
+		badgeW = math.ceil(textWidth(tostring(badge), 9, BOLD)) + 10
+	end
+	local n = label(nameRow, name, 13, C.text, nil, { Size = badge and UDim2.new(1, -(badgeW + 6), 0, 17) or UDim2.new(1, 0, 0, 17), LayoutOrder = 1 })
 	if badge then
 		local hot, beta = badge == "HOT", badge == "BETA"
-		local b = new("TextLabel", { Text = badge, TextSize = 9, FontFace = font(BOLD), Size = UDim2.fromOffset(math.ceil(textWidth(badge, 9, BOLD)) + 10, 13), LayoutOrder = 2,
+		local b = new("TextLabel", { Text = badge, TextSize = 9, FontFace = font(BOLD), Size = UDim2.fromOffset(badgeW, 13), LayoutOrder = 2,
 			BackgroundColor3 = hot and C.redbg or beta and C.ctl or C.light, TextColor3 = hot and C.red or beta and C.text or C.bg, Parent = nameRow })
 		corner(b, 4)
 	end
-	label(f, desc, 11, C.dim, nil, { Position = UDim2.fromOffset(textX, 17), Size = UDim2.new(1, -textX - (reserve or 0), 0, 14) })
-	return f, n
+	local d = label(f, desc, 11, C.dim, nil, { Position = UDim2.fromOffset(textX, 17), Size = UDim2.new(1, -textX - (reserve or 0), 0, 14) })
+	item.n, item.d = n, d
+	return f, n, d
 end
 local function overlayButton(f)
 	return new("TextButton", { Size = UDim2.fromScale(1, 1), ZIndex = 3, Parent = f })
@@ -25670,19 +25679,29 @@ local function Sep(card, text)
 end
 
 local function Slider(card, name, desc, default, min, max, inc)
+	min, max = math.min(tonumber(min) or 0, tonumber(max) or 100), math.max(tonumber(min) or 0, tonumber(max) or 100)
+	inc = math.max(tonumber(inc) or 1, 1e-6)
 	local range = math.max(max - min, 1e-6)
 	local function snap(v) return tonumber(string.format("%.4f", math.clamp(min + math.floor((v - min) / inc + 0.5) * inc, min, max))) end
-	default = snap(default)
+	default = snap(tonumber(default) or min)
 	local id = card.prefix .. name
 	local goal, cur, shown = default, default, default
-	local f = row(card, name, desc, TOUCH and 56 or 50, 0, 40)
-	local setNumber = Odometer(f, 12, C.mid, MEDIUM, default, { AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, 0, 0, 2) })
-	local track = new("Frame", { Position = UDim2.fromOffset(0, 37), Size = UDim2.new(1, 0, 0, 6), BackgroundColor3 = hex("36363c"), Parent = f })
+	local f = row(card, name, desc, TOUCH and 56 or 50, 0, TOUCH and 48 or 44)
+	local setNumber = Odometer(f, 12, C.mid, MEDIUM, default, { AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, 0, 0, 2), Size = UDim2.fromOffset(TOUCH and 50 or 46, 17) })
+	local inset = TOUCH and 13 or 11
+	local track = new("Frame", { Position = UDim2.fromOffset(inset, 37), Size = UDim2.new(1, -inset * 2, 0, 6), BackgroundColor3 = hex("36363c"), Parent = f })
 	corner(track, 3)
 	local fill = new("Frame", { Size = UDim2.fromScale((default - min) / range, 1), BackgroundColor3 = C.light, Parent = track })
 	corner(fill, 3)
 	local thumb = new("Frame", { Size = UDim2.fromOffset(TOUCH and 26 or 22, TOUCH and 16 or 13), BackgroundColor3 = C.white, AnchorPoint = Vector2.new((default - min) / range, 0.5), Position = UDim2.fromScale((default - min) / range, 0.5), Parent = track })
 	corner(thumb, TOUCH and 8 or 7)
+	local function paint(p)
+		p = p == nil and (cur - min) / range or p
+		p = math.clamp(p, 0, 1)
+		fill.Size = UDim2.fromScale(p, 1)
+		thumb.AnchorPoint = Vector2.new(p, 0.5)
+		thumb.Position = UDim2.fromScale(p, 0.5)
+	end
 	local ts = new("UIScale", { Parent = thumb })
 	local rolled = 0
 	local function roll() -- o número espera 180ms entre uma rolagem e outra
@@ -25694,13 +25713,10 @@ local function Slider(card, name, desc, default, min, max, inc)
 	local function step(dt)
 		cur += (goal - cur) * (1 - math.exp(-dt * 13))
 		if math.abs(goal - cur) < range * 0.0002 then cur = goal steppers[step] = nil end
-		local p = (cur - min) / range
-		fill.Size = UDim2.fromScale(p, 1)
-		thumb.AnchorPoint = Vector2.new(p, 0.5)
-		thumb.Position = UDim2.fromScale(p, 0.5)
+		paint()
 	end
 	local function set(v)
-		goal = math.clamp(v, min, max)
+		goal = math.clamp(tonumber(v) or min, min, max)
 		local r = snap(goal)
 		steppers[step] = true
 		if r ~= shown then
@@ -25728,6 +25744,38 @@ local function Slider(card, name, desc, default, min, max, inc)
 		end)
 	end)
 	register(id, "number", function() return shown end, set, name)
+	local api = {}
+	function api:SetMin(v)
+		min = tonumber(v) or min
+		if min > max then min, max = max, min end
+		range = math.max(max - min, 1e-6)
+		paint()
+		set(goal)
+		return self
+	end
+	function api:SetMax(v)
+		max = tonumber(v) or max
+		if max < min then min, max = max, min end
+		range = math.max(max - min, 1e-6)
+		paint()
+		set(goal)
+		return self
+	end
+	function api:SetRange(a, b, step)
+		a, b = tonumber(a) or min, tonumber(b) or max
+		min, max = math.min(a, b), math.max(a, b)
+		inc = math.max(tonumber(step) or inc, 1e-6)
+		range = math.max(max - min, 1e-6)
+		paint()
+		set(goal)
+		return self
+	end
+	function api:GetRange() return min, max end
+	function api:GetMin() return min end
+	function api:GetMax() return max end
+	function api:SetStep(v) inc = math.max(tonumber(v) or inc, 1e-6) return self end
+	function api:GetStep() return inc end
+	return api
 end
 
 local function Button(card, name, desc, text, badge, callback)
@@ -25736,9 +25784,20 @@ local function Button(card, name, desc, text, badge, callback)
 	local b = new("TextButton", { AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, 0, 0.5, 0), Size = UDim2.fromOffset(TOUCH and 86 or 72, MI.ctrlH), BackgroundColor3 = C.ctl, Text = text, TextSize = 12, Parent = f })
 	corner(b, TOUCH and 8 or 7)
 	pressable(b, C.ctl, C.hover)
+	local cb = callback
 	on(b.Activated, function()
-		if callback then task.spawn(callback) end
+		if cb then task.spawn(cb) end
 	end)
+	local api = {}
+	function api:GetText() return b.Text end
+	function api:SetText(t) b.Text = tostring(t or "") return self end
+	function api:SetCallback(fn) cb = fn return self end
+	function api:GetCallback() return cb end
+	function api:Click()
+		if cb then task.spawn(cb) end
+		return self
+	end
+	return api
 end
 
 local function Dropdown(card, name, desc, items, multi, default)
@@ -25760,8 +25819,13 @@ local function Dropdown(card, name, desc, items, multi, default)
 	local arrow = icon("s_chevron", 14, C.white, b, { AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -7, 0.5, 0) })
 	local DD_ROW, DD_GAP = TOUCH and 36 or 28, TOUCH and 4 or 2
 	local function popupHeight() return math.min(#items * (DD_ROW + DD_GAP) + 10, TOUCH and 156 or 122) end
+	local function popupWidth()
+		local w = TOUCH and 150 or 136
+		for _, it in items do w = math.max(w, math.min(320, math.ceil(textWidth(tostring(it), 12)) + 62)) end
+		return w
+	end
 	local height = popupHeight()
-	local popup = Popup(b, TOUCH and 150 or 136, height, function() tween(arrow, { Rotation = 0 }) end)
+	local popup = Popup(b, popupWidth(), height, function() tween(arrow, { Rotation = 0 }) end)
 	local sf = scrollArea(popup.panel)
 	list(sf, 2)
 	pad(sf, 5, 5, #items > 4 and 10 or 5, 5)
@@ -25778,36 +25842,37 @@ local function Dropdown(card, name, desc, items, multi, default)
 	end
 	local rows = {}
 	local function build()
-	for _, r in rows do r:Destroy() end
-	rows, paints = {}, {}
-	for i, it in items do
-		local r = new("TextButton", { Size = UDim2.new(1, 0, 0, DD_ROW), BackgroundColor3 = C.ctl, BackgroundTransparency = 1, LayoutOrder = i, Parent = sf })
-		rows[#rows + 1] = r
-		corner(r, 6)
-		pressable(r)
-		local box, paint = CheckBox(r, 14, 12)
-		box.Position = UDim2.new(0, 15, 0.5, 0)
-		paints[it] = paint
-		label(r, it, 12, C.white, nil, { Position = UDim2.fromOffset(32, 0), Size = UDim2.new(1, -36, 1, 0) })
-		on(r.Activated, function()
-			if multi then
-				selected[it] = not selected[it] or nil
-			else
-				selected = { [it] = true }
-				closePopup()
-			end
-			refresh()
-			log(id)
-			notify(name, text.Text, "info")
-		end)
-	end
-	refresh()
+		for _, r in rows do r:Destroy() end
+		rows, paints = {}, {}
+		for i, it in items do
+			local r = new("TextButton", { Size = UDim2.new(1, 0, 0, DD_ROW), BackgroundColor3 = C.ctl, BackgroundTransparency = 1, LayoutOrder = i, Parent = sf })
+			rows[#rows + 1] = r
+			corner(r, 6)
+			pressable(r)
+			local box, paint = CheckBox(r, 14, 12)
+			box.Position = UDim2.new(0, 15, 0.5, 0)
+			paints[it] = paint
+			label(r, tostring(it), 12, C.white, nil, { Position = UDim2.fromOffset(32, 0), Size = UDim2.new(1, -36, 1, 0) })
+			on(r.Activated, function()
+				if multi then
+					selected[it] = not selected[it] or nil
+				else
+					selected = { [it] = true }
+					closePopup()
+				end
+				refresh()
+				log(id)
+				notify(name, text.Text, "info")
+			end)
+		end
+		refresh()
 	end
 	build()
-	on(b.Activated, function()
-		popup.toggle()
+	local function toggleDD()
+		if openPopup == popup then closePopup() else popup.toggle() end
 		tween(arrow, { Rotation = openPopup == popup and 180 or 0 })
-	end)
+	end
+	on(b.Activated, toggleDD)
 	register(id, "list", values, function(v)
 		selected = {}
 		for _, it in v do
@@ -25817,41 +25882,91 @@ local function Dropdown(card, name, desc, items, multi, default)
 		refresh()
 	end, name)
 	flags[id].multi = multi
-	return function(newItems)
-		items = table.clone(newItems)
+	local api = {}
+	function api:SetOptions(newItems)
+		items = table.clone(newItems or {})
 		for it in selected do
 			if not table.find(items, it) then selected[it] = nil end
 		end
-		popup.resize(math.max(10, popupHeight()))
+		if type(newItems) == "table" and #newItems > 0 then
+			local any = next(selected)
+			if not any and not multi then selected[items[1]] = true end
+		end
+		popup.resize(math.max(10, popupHeight()), popupWidth())
 		build()
 		log(id)
+		return self
 	end
+	function api:GetOptions() return table.clone(items) end
+	function api:Select(v)
+		local nextSel = {}
+		if type(v) == "table" then
+			for _, it in v do
+				if table.find(items, it) then nextSel[it] = true end
+			end
+		elseif v ~= nil then
+			if table.find(items, v) then nextSel[v] = true end
+		end
+		if multi then
+			if type(v) == "table" then selected = nextSel
+			elseif v ~= nil and table.find(items, v) then selected[v] = selected[v] and nil or true
+			else selected = {} end
+		else
+			selected = nextSel
+		end
+		refresh()
+		log(id)
+		return self
+	end
+	function api:Clear()
+		selected = {}
+		refresh()
+		log(id)
+		return self
+	end
+	function api:Open()
+		if openPopup ~= popup then popup.toggle() end
+		tween(arrow, { Rotation = 180 })
+		return self
+	end
+	function api:Close()
+		if openPopup == popup then closePopup() end
+		tween(arrow, { Rotation = 0 })
+		return self
+	end
+	function api:Toggle() toggleDD() return self end
+	function api:IsOpen() return openPopup == popup end
+	return api
 end
 
 local PRESETS = { "ffffff", "f87171", "fb923c", "facc15", "4ade80", "60a5fa", "c084fc" }
-local function Picker(card, name, desc, default)
+local function Picker(card, name, desc, default, presets)
 	local id = card.prefix .. name
 	if type(default) == "string" then default = Color3.fromHex(default) end
 	local h, s, v = (default or hex("4595e6")):ToHSV()
-	local f = row(card, name, desc, MI.rowH, 0, TOUCH and 50 or 44)
-	local swatch = new("TextButton", { AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -3, 0.5, 0), Size = UDim2.fromOffset(TOUCH and 34 or 30, TOUCH and 22 or 18), BackgroundColor3 = C.white, Parent = f })
+	local f = row(card, name, desc, MI.rowH, 0, TOUCH and 54 or 48)
+	local swatch = new("TextButton", { AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -4, 0.5, 0), Size = UDim2.fromOffset(TOUCH and 36 or 32, TOUCH and 24 or 20), BackgroundColor3 = C.white, Parent = f })
 	corner(swatch, 6)
 	stroke(swatch, hex("4a4a52"), 2)
-	local popup = Popup(swatch, 200, 228)
+	local W = 208
+	local presetList = table.clone(presets or PRESETS)
+	local function rowsFor(n) return math.max(1, math.ceil(math.max(#n, 1) / 7)) end
+	local function heightFor(n) return 196 + rowsFor(n) * 26 end
+	local popup = Popup(swatch, W, heightFor(presetList))
 	local p = popup.panel
-	local code = new("TextButton", { Position = UDim2.fromOffset(9, 9), Size = UDim2.fromOffset(144, 28), BackgroundColor3 = C.ctl, Parent = p })
+	local code = new("TextButton", { Position = UDim2.fromOffset(10, 10), Size = UDim2.fromOffset(W - 54, 28), BackgroundColor3 = C.ctl, Parent = p })
 	corner(code, 7)
 	local chip = new("Frame", { Position = UDim2.fromOffset(8, 8), Size = UDim2.fromOffset(12, 12), BackgroundColor3 = C.white, Parent = code })
 	corner(chip, 4)
-	local codeText = label(code, "", 12, C.white, SEMI, { Position = UDim2.fromOffset(28, 0), Size = UDim2.new(1, -70, 1, 0) })
-	local copyText = label(code, "Copy", 11, C.dim, MEDIUM, { AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -8, 0, 0), Size = UDim2.new(0, 40, 1, 0), TextXAlignment = Enum.TextXAlignment.Right })
-	local x = new("TextButton", { Position = UDim2.fromOffset(161, 9), Size = UDim2.fromOffset(28, 28), BackgroundColor3 = C.ctl, Parent = p })
+	local codeText = label(code, "", 12, C.white, SEMI, { Position = UDim2.fromOffset(28, 0), Size = UDim2.new(1, -74, 1, 0) })
+	local copyText = label(code, "Copy", 11, C.dim, MEDIUM, { AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -7, 0, 0), Size = UDim2.new(0, 38, 1, 0), TextXAlignment = Enum.TextXAlignment.Right })
+	local x = new("TextButton", { Position = UDim2.fromOffset(W - 38, 10), Size = UDim2.fromOffset(28, 28), BackgroundColor3 = C.ctl, Parent = p })
 	corner(x, 7)
 	pressable(x, C.ctl, C.hover)
 	icon("close", 14, C.mid, x, { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5) })
 	on(x.Activated, closePopup)
 
-	local sv = new("TextButton", { Position = UDim2.fromOffset(9, 47), Size = UDim2.fromOffset(180, 112), BackgroundColor3 = C.white, Parent = p })
+	local sv = new("TextButton", { Position = UDim2.fromOffset(10, 46), Size = UDim2.fromOffset(W - 20, 112), BackgroundColor3 = C.white, Parent = p })
 	corner(sv, 7)
 	local function layer(color, rotation, z, from, to)
 		local l = new("Frame", { Size = UDim2.fromScale(1, 1), BackgroundColor3 = color, ZIndex = z, Parent = sv })
@@ -25865,7 +25980,7 @@ local function Picker(card, name, desc, default)
 	stroke(dot, C.white, 2.5)
 	shadow(dot, 6, 0.4, 2)
 
-	local hue = new("TextButton", { Position = UDim2.fromOffset(9, 172), Size = UDim2.fromOffset(180, 8), BackgroundColor3 = C.white, Parent = p })
+	local hue = new("TextButton", { Position = UDim2.fromOffset(10, 168), Size = UDim2.fromOffset(W - 20, 8), BackgroundColor3 = C.white, Parent = p })
 	corner(hue, 4)
 	local keys = {}
 	for i = 0, 6 do keys[#keys + 1] = ColorSequenceKeypoint.new(i / 6, Color3.fromHSV(i == 6 and 0 or i / 6, 1, 1)) end
@@ -25874,6 +25989,7 @@ local function Picker(card, name, desc, default)
 	corner(knob, 8)
 	stroke(knob, C.white, 2.5)
 
+	local presetHolder = new("Frame", { Position = UDim2.fromOffset(10, 188), Size = UDim2.fromOffset(W - 20, 22), BackgroundTransparency = 1, Parent = p })
 	local presetButtons = {}
 	local function color() return Color3.fromHSV(h, s, v) end
 	local function paint()
@@ -25881,21 +25997,36 @@ local function Picker(card, name, desc, default)
 		local hx = c:ToHex():lower()
 		sv.BackgroundColor3 = Color3.fromHSV(h, 1, 1)
 		dot.Position, dot.BackgroundColor3 = UDim2.fromScale(s, 1 - v), c
-		knob.Position, knob.BackgroundColor3 = UDim2.fromOffset(9 + h * 180, 176), Color3.fromHSV(h, 1, 1)
+		knob.Position, knob.BackgroundColor3 = UDim2.fromOffset(10 + h * (W - 20), 172), Color3.fromHSV(h, 1, 1)
 		swatch.BackgroundColor3, chip.BackgroundColor3 = c, c
 		codeText.Text = "#" .. hx:upper()
 		for key, st in presetButtons do st.Transparency = key == hx and 0 or 1 end
 	end
 	local function setHex(value)
-		local ok, c = pcall(Color3.fromHex, value)
+		if typeof(value) == "Color3" then value = value:ToHex() end
+		local ok, c = pcall(Color3.fromHex, tostring(value or ""))
 		if ok then h, s, v = c:ToHSV() paint() log(id) end
 	end
-	for i, c in PRESETS do
-		local b = new("TextButton", { Position = UDim2.fromOffset(9 + (i - 1) * 26.3, 192), Size = UDim2.fromOffset(22, 22), BackgroundColor3 = hex(c), Parent = p })
-		corner(b, 6)
-		presetButtons[c] = stroke(b, C.white, 1.5)
-		on(b.Activated, function() setHex(c) log(id, "#" .. c) end)
+	local function buildPresets()
+		for _, ch in presetHolder:GetChildren() do
+			if ch:IsA("TextButton") then ch:Destroy() end
+		end
+		presetButtons = {}
+		local cols, gap, size = 7, 4, 22
+		for i, cHex in presetList do
+			local col = (i - 1) % cols
+			local r = math.floor((i - 1) / cols)
+			local b = new("TextButton", { Position = UDim2.fromOffset(col * (size + gap), r * (size + gap)), Size = UDim2.fromOffset(size, size), BackgroundColor3 = hex(tostring(cHex)), Parent = presetHolder })
+			corner(b, 6)
+			presetButtons[tostring(cHex):lower()] = stroke(b, C.white, 1.5)
+			on(b.Activated, function() setHex(cHex) log(id, "#" .. tostring(cHex):lower()) end)
+		end
+		local rows = rowsFor(presetList)
+		presetHolder.Size = UDim2.fromOffset(W - 20, rows * 22 + (rows - 1) * 4)
+		popup.resize(heightFor(presetList))
+		paint()
 	end
+	buildPresets()
 	local function area(obj, apply)
 		on(obj.InputBegan, function(i)
 			if not isPress(i) then return end
@@ -25921,6 +26052,37 @@ local function Picker(card, name, desc, default)
 	on(swatch.Activated, popup.toggle)
 	paint()
 	register(id, "color", function() return "#" .. color():ToHex():lower() end, setHex, name)
+	local api = {}
+	function api:SetHex(c) setHex(c) return self end
+	function api:SetColor(c)
+		if typeof(c) == "Color3" then h, s, v = c:ToHSV() paint() log(id)
+		else setHex(c) end
+		return self
+	end
+	function api:GetHex() return "#" .. color():ToHex():lower() end
+	function api:GetColor() return color() end
+	function api:GetRGB() local c = color() return math.floor(c.R * 255 + 0.5), math.floor(c.G * 255 + 0.5), math.floor(c.B * 255 + 0.5) end
+	function api:SetRGB(r, g, b)
+		local c = Color3.fromRGB(math.clamp(tonumber(r) or 0, 0, 255), math.clamp(tonumber(g) or 0, 0, 255), math.clamp(tonumber(b) or 0, 0, 255))
+		h, s, v = c:ToHSV() paint() log(id)
+		return self
+	end
+	function api:SetPresets(list)
+		presetList = table.clone(list or PRESETS)
+		buildPresets()
+		return self
+	end
+	function api:GetPresets() return table.clone(presetList) end
+	function api:Open()
+		if openPopup ~= popup then popup.toggle() end
+		return self
+	end
+	function api:Close()
+		if openPopup == popup then closePopup() end
+		return self
+	end
+	function api:IsOpen() return openPopup == popup end
+	return api
 end
 
 local function boxedInput(parent, placeholder, ic, width, height, maxLen)
@@ -25944,12 +26106,36 @@ local function Input(card, name, desc, placeholder, default)
 	tb.Text = default or ""
 	on(tb.FocusLost, function() log(id, tb.Text) end)
 	register(id, "text", function() return tb.Text end, function(v) tb.Text = v end, name)
-	return tb
+	local api = {}
+	function api:GetText() return tb.Text end
+	function api:SetText(v) tb.Text = tostring(v or "") log(id) return self end
+	function api:SetPlaceholder(t) tb.PlaceholderText = tostring(t or "") return self end
+	function api:GetPlaceholder() return tb.PlaceholderText end
+	function api:Focus() tb:CaptureFocus() return self end
+	function api:Blur() tb:ReleaseFocus() return self end
+	function api:ReleaseFocus() tb:ReleaseFocus() return self end
+	return api
 end
 
 local function Paragraph(card, title, text)
-	local f = row(card, title or "", text or "", 40, 0, 0)
-	return f
+	card.n += 1
+	local outer = new("Frame", { Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, LayoutOrder = card.n, Parent = card.body })
+	local inner = new("Frame", { Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, Parent = outer })
+	list(inner, 3)
+	local item = { f = outer, inner = inner, match = true, state = 1, text = ((title or "") .. " " .. (text or "")):lower() }
+	card.items[#card.items + 1] = item
+	title, text = title or "", text or ""
+	local order = 0
+	if title ~= "" then
+		order += 1
+		item.n = label(inner, title, 13, C.text, SEMI, { Size = UDim2.new(1, 0, 0, 17), LayoutOrder = order })
+	end
+	if text ~= "" then
+		order += 1
+		item.d = label(inner, text, 12, C.dim, nil, { Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, TextWrapped = true, TextTruncate = Enum.TextTruncate.None, TextYAlignment = Enum.TextYAlignment.Top, LayoutOrder = order })
+	end
+	if title == "" and text == "" then outer.Size = UDim2.new(1, 0, 0, 2) end
+	return outer
 end
 
 local function Space(card, height)
@@ -25962,10 +26148,11 @@ local function Textarea(card, name, desc, placeholder, default)
 	card.n += 1
 	local outer = new("Frame", { Size = UDim2.new(1, 0, 0, TOUCH and 98 or 88), LayoutOrder = card.n, Parent = card.body })
 	local inner = new("Frame", { Size = UDim2.fromScale(1, 1), Parent = outer })
-	card.items[#card.items + 1] = { f = outer, inner = inner, match = true, state = 1, text = ((name or "") .. " " .. (desc or "") .. " " .. (placeholder or "")):lower() }
-	label(inner, name, 13, C.text, nil, { Position = UDim2.fromOffset(0, 0), Size = UDim2.new(1, 0, 0, 17) })
+	local item = { f = outer, inner = inner, match = true, state = 1, text = ((name or "") .. " " .. (desc or "") .. " " .. (placeholder or "")):lower() }
+	card.items[#card.items + 1] = item
+	item.n = label(inner, name, 13, C.text, nil, { Position = UDim2.fromOffset(0, 0), Size = UDim2.new(1, 0, 0, 17) })
 	if desc and desc ~= "" then
-		label(inner, desc, 11, C.dim, nil, { Position = UDim2.fromOffset(0, 16), Size = UDim2.new(1, 0, 0, 14) })
+		item.d = label(inner, desc, 11, C.dim, nil, { Position = UDim2.fromOffset(0, 16), Size = UDim2.new(1, 0, 0, 14) })
 	end
 	local box = new("Frame", { Position = UDim2.fromOffset(0, 34), Size = UDim2.new(1, 0, 0, TOUCH and 64 or 54), BackgroundColor3 = C.ctl, Parent = inner })
 	corner(box, 7)
@@ -25979,21 +26166,30 @@ local function Textarea(card, name, desc, placeholder, default)
 	on(tb.Focused, function() tween(st, { Transparency = 0 }) end)
 	on(tb.FocusLost, function() tween(st, { Transparency = 1 }) log(id) end)
 	register(id, "text", function() return tb.Text end, function(v) tb.Text = tostring(v or "") end, name)
-	return tb
+	local api = {}
+	function api:GetText() return tb.Text end
+	function api:SetText(v) tb.Text = tostring(v or "") log(id) return self end
+	function api:SetPlaceholder(t) tb.PlaceholderText = tostring(t or "") return self end
+	function api:GetPlaceholder() return tb.PlaceholderText end
+	function api:Focus() tb:CaptureFocus() return self end
+	function api:Blur() tb:ReleaseFocus() return self end
+	function api:ReleaseFocus() tb:ReleaseFocus() return self end
+	return api
 end
 
 local function ProgressBar(card, name, desc, value, max)
 	max = math.max(tonumber(max) or 100, 1e-6)
 	card.n += 1
-	local outer = new("Frame", { Size = UDim2.new(1, 0, 0, 42), LayoutOrder = card.n, Parent = card.body })
+	local outer = new("Frame", { Size = UDim2.new(1, 0, 0, 44), LayoutOrder = card.n, Parent = card.body })
 	local inner = new("Frame", { Size = UDim2.fromScale(1, 1), Parent = outer })
-	card.items[#card.items + 1] = { f = outer, inner = inner, match = true, state = 1, text = ((name or "") .. " " .. (desc or "")):lower() }
-	label(inner, name or "", 13, C.text, nil, { Position = UDim2.fromOffset(0, 0), Size = UDim2.new(1, -60, 0, 17) })
+	local item = { f = outer, inner = inner, match = true, state = 1, text = ((name or "") .. " " .. (desc or "")):lower() }
+	card.items[#card.items + 1] = item
+	item.n = label(inner, name or "", 13, C.text, nil, { Position = UDim2.fromOffset(0, 0), Size = UDim2.new(1, -60, 0, 17) })
 	local valLabel = label(inner, "", 11, C.mid, MEDIUM, { AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, 0, 0, 2), Size = UDim2.fromOffset(56, 14), TextXAlignment = Enum.TextXAlignment.Right })
 	if desc and desc ~= "" then
-		label(inner, desc, 11, C.dim, nil, { Position = UDim2.fromOffset(0, 16), Size = UDim2.new(1, -60, 0, 14) })
+		item.d = label(inner, desc, 11, C.dim, nil, { Position = UDim2.fromOffset(0, 16), Size = UDim2.new(1, -60, 0, 14) })
 	end
-	local track = new("Frame", { Position = UDim2.fromOffset(0, 30), Size = UDim2.new(1, 0, 0, 6), BackgroundColor3 = hex("36363c"), Parent = inner })
+	local track = new("Frame", { Position = UDim2.fromOffset(0, 32), Size = UDim2.new(1, 0, 0, 6), BackgroundColor3 = hex("36363c"), Parent = inner })
 	corner(track, 3)
 	local fill = new("Frame", { Size = UDim2.fromScale(0, 1), BackgroundColor3 = C.light, Parent = track })
 	corner(fill, 3)
@@ -26005,18 +26201,36 @@ local function ProgressBar(card, name, desc, value, max)
 	end
 	set(value or 0)
 	local api = {}
-	function api:Set(v, m) set(v, m) end
-	function api:SetValue(v, m) set(v, m) end
+	function api:Set(v, m) set(v, m) return self end
+	function api:SetValue(v, m) set(v, m) return self end
 	function api:Get() return fill.Size.X.Scale * max end
+	function api:GetMax() return max end
+	function api:SetMax(m)
+		local v = fill.Size.X.Scale * max
+		max = math.max(tonumber(m) or 100, 1e-6)
+		set(v)
+		return self
+	end
+	function api:SetPercent(p) set(math.clamp(tonumber(p) or 0, 0, 100) / 100 * max) return self end
 	return api
 end
 
+local MOUSE = { [Enum.UserInputType.MouseButton1] = "Mouse 1", [Enum.UserInputType.MouseButton2] = "Mouse 2", [Enum.UserInputType.MouseButton3] = "Mouse 3" }
 local binds, binding, menuKey = {}, nil, (type(options.MenuKey) == "string" and options.MenuKey ~= "" and options.MenuKey) or (type(options.ToggleKey) == "string" and options.ToggleKey ~= "" and options.ToggleKey) or "RightShift"
 local refreshHud
-local function Keybind(card, name, desc, key, isMenu, onPress)
+local function Keybind(card, name, desc, key, isMenu, onPress, opts)
+	opts = type(opts) == "table" and opts or {}
 	if typeof(key) == "EnumItem" then key = key.Name elseif type(key) ~= "string" then key = tostring(key or "None") end
 	if key == "" then key = "None" end
 	if TOUCH and isMenu then desc = "Use the floating button" end
+	local function normMode(m)
+		if type(m) ~= "string" then return "Press" end
+		local k = m:lower()
+		if k == "hold" or k == "held" or k == "down" then return "Hold" end
+		if k == "release" or k == "up" or k == "released" then return "Release" end
+		if k == "toggle" or k == "switch" then return "Toggle" end
+		return "Press"
+	end
 	local id = card.prefix .. name
 	local f = row(card, name, desc, MI.rowH, 0, TOUCH and 126 or 112)
 	local b = new("TextButton", { AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, 0, 0.5, 0), Size = UDim2.fromOffset(TOUCH and 116 or 104, MI.ctrlH), BackgroundColor3 = C.ctl, Parent = f })
@@ -26024,18 +26238,70 @@ local function Keybind(card, name, desc, key, isMenu, onPress)
 	pressable(b, C.ctl, C.hover)
 	local im = icon("keyboard", 15, C.mid, b, { AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, 9, 0.5, 0) })
 	local text = label(b, key, 12, C.white, nil, { Position = UDim2.fromOffset(30, 0), Size = UDim2.new(1, -36, 1, 0), TextXAlignment = Enum.TextXAlignment.Center })
-	local rec = { id = id, name = name, key = key, menu = isMenu, press = onPress }
+	local rec = {
+		id = id, name = name, key = key, menu = isMenu, press = onPress,
+		release = opts.Release or opts.Released or opts.OnRelease,
+		hold = opts.Hold or opts.Held or opts.OnHold,
+		toggle = opts.Toggle or opts.Toggled,
+		mode = normMode(opts.Mode or opts.BindMode or opts.KeyMode or opts.PressMode),
+		enabled = true, down = false, state = false,
+	}
+	local function call(fn, ...)
+		if type(fn) ~= "function" then return end
+		local args = table.pack(...)
+		task.spawn(function()
+			local ok, e = pcall(fn, table.unpack(args, 1, args.n))
+			if not ok then warn("[Atlas] keybind callback: " .. tostring(e)) end
+		end)
+	end
+	function rec.fire(down, src)
+		if not rec.enabled then return end
+		if down then
+			if rec.down then return end
+			rec.down = true
+			if rec.hold then call(rec.hold, true, rec.key) end
+			if rec.mode == "Toggle" then
+				rec.state = not rec.state
+				if rec.toggle then call(rec.toggle, rec.state, rec.key) end
+				if rec.press then call(rec.press, rec.state, rec.key) end
+			elseif rec.mode == "Hold" then
+				if rec.press then call(rec.press, true, rec.key) end
+			elseif rec.mode ~= "Release" then
+				if rec.press then call(rec.press, rec.key) end
+			end
+		else
+			if not rec.down then return end
+			rec.down = false
+			if rec.hold then call(rec.hold, false, rec.key) end
+			if rec.release then call(rec.release, rec.key) end
+			if rec.mode == "Release" and rec.press then call(rec.press, rec.key) end
+		end
+	end
 	function rec.set(k)
 		if k == nil or k == "" then k = "None" end
 		if type(k) ~= "string" then k = tostring(k) end
+		if rec.down then rec.fire(false, rec.key) end
 		rec.key, text.Text = k, k
 		tween(im, { ImageColor3 = C.mid, }, FAST)
 		tween(b, { BackgroundColor3 = C.ctl }, FAST)
 		if isMenu then menuKey = k end
 		if refreshHud then refreshHud() end
 	end
+	function rec.setMode(m)
+		rec.mode = normMode(m)
+		return rec.mode
+	end
+	register(id, "bind", function() return rec.key end, rec.set, name)
+	if isMenu then flags[id].menu = true end
 	binds[#binds + 1] = rec
 	local floating
+	local function beginBind()
+		if binding then binding.set(binding.key) end
+		binding = rec
+		text.Text = "..."
+		tween(im, { ImageColor3 = C.white }, FAST)
+		tween(b, { BackgroundColor3 = C.hover }, FAST)
+	end
 	on(b.Activated, function()
 		if TOUCH and not isMenu then -- sem teclado: liga/desliga um botão na tela
 			if floating then
@@ -26051,22 +26317,74 @@ local function Keybind(card, name, desc, key, isMenu, onPress)
 			stroke(floating)
 			scales[new("UIScale", { Scale = BASE, Parent = floating })] = true
 			draggable(floating, floating, 14)
-			local press, from
-			on(floating.InputBegan, function(i) if isPress(i) then press, from = i, i.Position end end)
-			on(floating.Activated, function()
-				if press and (press.Position - from).Magnitude > 10 then return end
-				if rec.press then task.spawn(rec.press, rec.key) end
-			end)
+			on(floating.InputBegan, function(i) if isPress(i) then rec.fire(true, rec.key) end end)
+			on(floating.InputEnded, function(i) if isPress(i) then rec.fire(false, rec.key) end end)
 			text.Text = "On screen"
 			return
 		end
-		if binding then binding.set(binding.key) end
-		binding = rec
-		text.Text = "..."
-		tween(im, { ImageColor3 = C.white }, FAST)
-		tween(b, { BackgroundColor3 = C.hover }, FAST)
+		beginBind()
 	end)
-	register(id, "bind", function() return rec.key end, rec.set, name)
+	flags[id].cleanup = function()
+		local i = table.find(binds, rec)
+		if i then table.remove(binds, i) end
+		if binding == rec then binding = nil end
+		if floating and floating.Parent then floating:Destroy() end
+		if refreshHud then refreshHud() end
+	end
+	local api = {}
+	function api:SetKey(k) rec.set(k) log(id) return self end
+	function api:GetKey() return rec.key end
+	function api:SetMode(m) rec.setMode(m) return self end
+	function api:GetMode() return rec.mode end
+	function api:SetEnabled(v)
+		v = v ~= false
+		if not v then rec.fire(false, rec.key) end
+		rec.enabled = v
+		return self
+	end
+	function api:Enable() rec.enabled = true return self end
+	function api:Disable() rec.fire(false, rec.key) rec.enabled = false return self end
+	function api:IsEnabled() return rec.enabled end
+	function api:IsDown() return rec.down end
+	function api:GetState() return rec.state end
+	function api:Reset()
+		rec.down, rec.state = false, false
+		return self
+	end
+	function api:SetPressed(v) rec.fire(v == true, rec.key) return self end
+	function api:Trigger()
+		rec.fire(true, rec.key)
+		rec.fire(false, rec.key)
+		return self
+	end
+	function api:StartBind()
+		if TOUCH and not isMenu then return self end
+		beginBind()
+		return self
+	end
+	function api:CancelBind()
+		if binding == rec then
+			binding = nil
+			text.Text = rec.key
+			tween(im, { ImageColor3 = C.mid }, FAST)
+			tween(b, { BackgroundColor3 = C.ctl }, FAST)
+		end
+		return self
+	end
+	function api:SetCallbacks(tbl)
+		if type(tbl) == "table" then
+			if tbl.Pressed ~= nil or tbl.Press ~= nil then rec.press = tbl.Pressed or tbl.Press end
+			if tbl.Released ~= nil or tbl.Release ~= nil then rec.release = tbl.Released or tbl.Release end
+			if tbl.Held ~= nil or tbl.Hold ~= nil then rec.hold = tbl.Held or tbl.Hold end
+			if tbl.Toggled ~= nil or tbl.Toggle ~= nil then rec.toggle = tbl.Toggled or tbl.Toggle end
+			if tbl.Mode ~= nil then rec.setMode(tbl.Mode) end
+		end
+		return self
+	end
+	function api:GetCallbacks()
+		return { Pressed = rec.press, Released = rec.release, Held = rec.hold, Toggled = rec.toggle, Mode = rec.mode }
+	end
+	return api
 end
 
 -- ===================== keybind list (HUD) =====================
@@ -26117,27 +26435,27 @@ local statsScale = new("UIScale", { Scale = BASE, Parent = stats })
 scales[statsScale] = true
 local statItems
 do
-local av = new("ImageLabel", { Size = UDim2.fromOffset(30, 30), BackgroundColor3 = C.ctl, Image = ("rbxthumb://type=AvatarHeadShot&id=%d&w=150&h=150"):format(LP.UserId), LayoutOrder = 1, Parent = stats })
-corner(av, 15)
-local nameLabel = new("TextLabel", { Text = LP.DisplayName, FontFace = font(SEMI), Size = UDim2.fromOffset(math.ceil(textWidth(LP.DisplayName, 13, SEMI)) + 14, 30), LayoutOrder = 2, Parent = stats })
+local av = new("ImageLabel", { Size = UDim2.fromOffset(TOUCH and 26 or 30, TOUCH and 26 or 30), BackgroundColor3 = C.ctl, Image = ("rbxthumb://type=AvatarHeadShot&id=%d&w=150&h=150"):format(LP.UserId), LayoutOrder = 1, Parent = stats })
+corner(av, 16)
+local nameLabel = new("TextLabel", { Text = LP.DisplayName, FontFace = font(SEMI), Size = UDim2.fromOffset(not (TOUCH and viewport.X < 390) and math.min(math.ceil(textWidth(LP.DisplayName, 13, SEMI)) + 14, TOUCH and 64 or 100000) or 0, TOUCH and 26 or 30), Visible = not (TOUCH and viewport.X < 390), TextTruncate = Enum.TextTruncate.AtEnd, LayoutOrder = 2, Parent = stats })
 local function chipStat(order, width)
 	local c = new("Frame", { Size = UDim2.fromOffset(width, 30), BackgroundColor3 = hex("252529"), LayoutOrder = order, Parent = stats })
 	corner(c, 9)
 	list(c, 5, true, { VerticalAlignment = Enum.VerticalAlignment.Center, HorizontalAlignment = Enum.HorizontalAlignment.Center })
 	return c
 end
-local fpsChip = chipStat(3, 80)
+local fpsChip = chipStat(3, TOUCH and 64 or 80)
 icon("speed", 14, C.dim, fpsChip, { LayoutOrder = 1 })
 local setFps = Odometer(fpsChip, 12, C.white, SEMI, 0, { LayoutOrder = 2, Size = UDim2.fromOffset(24, 17) })
 label(fpsChip, "fps", 10, C.dim, nil, { Size = UDim2.fromOffset(15, 17), LayoutOrder = 3 })
-local pingChip = chipStat(4, 74)
+local pingChip = chipStat(4, TOUCH and 56 or 74)
 local pdot = new("Frame", { Size = UDim2.fromOffset(6, 6), BackgroundColor3 = C.green, LayoutOrder = 1, Parent = pingChip })
 corner(pdot, 3)
 local setPing = Odometer(pingChip, 12, C.white, SEMI, 0, { LayoutOrder = 2, Size = UDim2.fromOffset(24, 17) })
 label(pingChip, "ms", 10, C.dim, nil, { Size = UDim2.fromOffset(13, 17), LayoutOrder = 3 })
-local timeChip = chipStat(5, 66)
+local timeChip = chipStat(5, TOUCH and 54 or 66)
 icon("schedule", 14, C.dim, timeChip, { LayoutOrder = 1 })
-local timeText = label(timeChip, os.date("%H:%M"), 12, C.white, SEMI, { Size = UDim2.fromOffset(31, 17), LayoutOrder = 2 })
+local timeText = label(timeChip, os.date("%H:%M"), 12, C.white, SEMI, { Size = UDim2.fromOffset(TOUCH and 29 or 31, 17), LayoutOrder = 2 })
 statItems = { Avatar = av, Name = nameLabel, FPS = fpsChip, Ping = pingChip, Time = timeChip }
 draggable(stats, stats, 12)
 
@@ -26197,7 +26515,7 @@ do
 	local mark = icon("logo", 16, C.white, watermark, { LayoutOrder = 1 })
 	if options.Icon then IconLib.set(mark, options.Icon, C.white) end
 	local text = type(options.Watermark) == "string" and options.Watermark or tostring(options.Title or "Atlas")
-	watermarkLabel = new("TextLabel", { Text = text, TextSize = 12, FontFace = font(SEMI), Size = UDim2.fromOffset(math.ceil(textWidth(text, 12, SEMI)) + 2, 20), LayoutOrder = 2, Parent = watermark })
+	watermarkLabel = new("TextLabel", { Text = text, TextSize = 12, FontFace = font(SEMI), Size = UDim2.fromOffset(math.min(math.ceil(textWidth(text, 12, SEMI)) + 2, TOUCH and 210 or 280), 20), LayoutOrder = 2, Parent = watermark })
 	draggable(watermark, watermark, 12)
 	watermark.Visible = false
 end
@@ -26344,7 +26662,7 @@ end
 cloud = Layer(body.host, { Visible = false, ZIndex = 4 })
 local cloudBg = new("TextButton", { Size = UDim2.fromScale(1, 1), BackgroundColor3 = C.bg, Parent = cloud.content })
 corner(cloudBg, 11)
-local seg = new("Frame", { AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 10), Size = UDim2.fromOffset(404, 38), BackgroundColor3 = hex("212125"), Parent = cloudBg })
+local seg = new("Frame", { AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 10), Size = UDim2.new(1, -24, 0, 38), BackgroundColor3 = hex("212125"), Parent = cloudBg })
 corner(seg, 11)
 stroke(seg)
 list(seg, 2, true)
@@ -26600,13 +26918,14 @@ function draw()
 		end)
 		remote(grid, layout, true)
 	else
-		local bar = holderRow(34, 1)
-		local find = boxedInput(bar, "Search community configs...", "search", UDim2.new(1, -206, 0, 34), nil, 40)
+		local narrow = TOUCH or COMPACT or WIDTH < 520
+		local bar = holderRow(narrow and 76 or 34, 1)
+		local find = boxedInput(bar, "Search community configs...", "search", narrow and UDim2.new(1, 0, 0, 34) or UDim2.new(1, -206, 0, 34), nil, 40)
 		find.Text = query
-		local sorts = new("Frame", { AnchorPoint = Vector2.new(1, 0), Position = UDim2.fromScale(1, 0), Size = UDim2.fromOffset(198, 34), BackgroundColor3 = C.head, Parent = bar })
+		local sorts = new("Frame", { AnchorPoint = Vector2.new(narrow and 0 or 1, 0), Position = narrow and UDim2.new(0, 0, 0, 42) or UDim2.fromScale(1, 0), Size = narrow and UDim2.new(1, 0, 0, 34) or UDim2.fromOffset(198, 34), BackgroundColor3 = C.head, Parent = bar })
 		corner(sorts, 8)
 		stroke(sorts)
-		list(sorts, 2, true)
+		list(sorts, 2, true, { HorizontalAlignment = narrow and Enum.HorizontalAlignment.Center or Enum.HorizontalAlignment.Left, VerticalAlignment = Enum.VerticalAlignment.Center })
 		pad(sorts, 3, 3, 3, 3)
 		local grid, layout
 		if undo then
@@ -26663,12 +26982,12 @@ end
 local CTABS = { { "Local Configs", "save" }, { "Publish Config", "upload" }, { "Public Configs", "public" } }
 local ctabButtons = {}
 for i, t in CTABS do
-	local b = new("TextButton", { Size = UDim2.fromOffset(131, 32), BackgroundColor3 = hex("37373e"), BackgroundTransparency = i == 1 and 0 or 1, LayoutOrder = i, Parent = seg })
+	local b = new("TextButton", { Size = UDim2.new(1 / 3, -4, 0, 32), BackgroundColor3 = hex("37373e"), BackgroundTransparency = i == 1 and 0 or 1, LayoutOrder = i, Parent = seg })
 	corner(b, 8)
-	list(b, 8, true, { VerticalAlignment = Enum.VerticalAlignment.Center, HorizontalAlignment = Enum.HorizontalAlignment.Center })
+	list(b, 5, true, { VerticalAlignment = Enum.VerticalAlignment.Center, HorizontalAlignment = Enum.HorizontalAlignment.Center })
 	local tint = i == 1 and C.white or C.dim
 	local ti = icon(t[2], 16, tint, b, { LayoutOrder = 1 })
-	local tl = label(b, t[1], 12.5, tint, SEMI, { Size = UDim2.fromOffset(math.ceil(textWidth(t[1], 12.5, SEMI)), 18), LayoutOrder = 2 })
+	local tl = label(b, t[1], 12.5, tint, SEMI, { Size = UDim2.new(1, -24, 0, 18), LayoutOrder = 2 })
 	local edge = stroke(b, hex("46464e"))
 	edge.Transparency = i == 1 and 0 or 1
 	local function paintTab(hover)
@@ -26757,7 +27076,7 @@ local function buildOpenButton(cfg)
 	if cfg.Enabled == false then return end
 	local title = cfg.Title or cfg.Text
 	local w = 46 + (title and (math.ceil(textWidth(title, 13, SEMI)) + 8) or 0)
-	local o = new("TextButton", { Name = "OpenButton", AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 8 + MI.safeTop), Size = UDim2.fromOffset(w, TOUCH and 50 or 46), BackgroundColor3 = cfg.Color or C.bg, Parent = gui })
+	local o = new("TextButton", { Name = "OpenButton", AnchorPoint = Vector2.new(TOUCH and 0 or 0.5, 0), Position = TOUCH and UDim2.new(0, 18 + MI.safeLeft, 0, 8 + MI.safeTop) or UDim2.new(0.5, 0, 0, 8 + MI.safeTop), Size = UDim2.fromOffset(w, TOUCH and 50 or 46), BackgroundColor3 = cfg.Color or C.bg, Parent = gui })
 	corner(o, cfg.CornerRadius or 14)
 	stroke(o, cfg.StrokeColor or C.line)
 	shadow(o, 20, 0.35, 6)
@@ -26829,7 +27148,7 @@ local function runSearch()
 			for _, it in card.items do
 				it.match = true
 				it.state = 1
-				it.f.Visible = true
+				it.f.Visible = it.userVisible ~= false
 				if it.inner then it.inner.Position = UDim2.fromOffset(0, 0) end
 			end
 		end
@@ -26852,6 +27171,7 @@ local function runSearch()
 		for _, it in card.items do
 			local ok
 			if it.sep then ok = head else ok = head or it.text:find(q, 1, true) ~= nil end
+			if it.userVisible == false then ok = false end
 			if ok and not it.sep then hits += 1 end
 			it.match = ok
 			local state = ok and 1 or 0
@@ -26910,7 +27230,6 @@ on(searchInput.FocusLost, function()
 end)
 
 -- ===================== teclado =====================
-local MOUSE = { [Enum.UserInputType.MouseButton1] = "Mouse 1", [Enum.UserInputType.MouseButton2] = "Mouse 2", [Enum.UserInputType.MouseButton3] = "Mouse 3" }
 on(UIS.InputBegan, function(i)
 	local key = i.UserInputType == Enum.UserInputType.Keyboard and i.KeyCode.Name or MOUSE[i.UserInputType]
 	if not key then return end
@@ -26941,8 +27260,17 @@ on(UIS.InputBegan, function(i)
 		return
 	end
 	for _, b in binds do
-		if b.key == key and not b.menu and b.press then
-			task.spawn(b.press, key)
+		if b.key == key and not b.menu then
+			b.fire(true, key)
+		end
+	end
+end)
+on(UIS.InputEnded, function(i)
+	local key = i.UserInputType == Enum.UserInputType.Keyboard and i.KeyCode.Name or MOUSE[i.UserInputType]
+	if not key then return end
+	for _, b in binds do
+		if b.key == key and not b.menu and b.down then
+			b.fire(false, key)
 		end
 	end
 end)
@@ -27008,7 +27336,9 @@ local function build(card, o, factory)
 	card.prefix = oldPrefix
 	local f = flags[id]
 	if o.Flag then usedIds[o.Flag] = id end
+	local item = card.items[#card.items]
 	local element = {}
+	function element:GetId() return id end
 	if f then
 		f.callback = o.Callback
 		f.noSave = o.Save == false
@@ -27021,6 +27351,68 @@ local function build(card, o, factory)
 			if f.kind == "list" and type(v) ~= "table" then v = { v } end
 			f.set(v)
 			log(id)
+			return self
+		end
+		function element:GetKind() return f.kind end
+		function element:SetCallback(fn) f.callback = fn return self end
+		function element:OnChange(fn) f.callback = fn return self end
+		function element:GetCallback() return f.callback end
+		function element:SetSave(v) f.noSave = v == false return self end
+		if f.kind == "bool" then
+			function element:Toggle()
+				self:Set(not valueOf(id))
+				return self
+			end
+		end
+	end
+	if item and item.f then
+		local rowF = item.f
+		local enabled = true
+		local disabledHit
+		local function updateSearchText()
+			item.text = (((item.n and item.n.Text) or "") .. " " .. ((item.d and item.d.Text) or "")):lower()
+		end
+		function element:SetVisible(v)
+			v = v ~= false
+			item.userVisible = v
+			if rowF and rowF.Parent then rowF.Visible = v end
+			return self
+		end
+		function element:Show() return self:SetVisible(true) end
+		function element:Hide() return self:SetVisible(false) end
+		function element:IsVisible() return rowF ~= nil and rowF.Parent ~= nil and rowF.Visible ~= false end
+		function element:ToggleVisible() return self:SetVisible(not self:IsVisible()) end
+		function element:GetName() return item.n and item.n.Text or "" end
+		function element:SetName(t)
+			if item.n then item.n.Text = tostring(t or "") updateSearchText() end
+			return self
+		end
+		function element:GetDescription() return item.d and item.d.Text or "" end
+		function element:SetDescription(t)
+			if item.d then item.d.Text = tostring(t or "") updateSearchText() end
+			return self
+		end
+		function element:SetEnabled(v)
+			v = v ~= false
+			enabled = v
+			if v then
+				if disabledHit then disabledHit:Destroy() disabledHit = nil end
+			elseif not disabledHit and rowF and rowF.Parent then
+				disabledHit = new("TextButton", { Name = "AtlasDisabled", Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, ZIndex = 200, Parent = rowF })
+			end
+			return self
+		end
+		function element:Enable() return self:SetEnabled(true) end
+		function element:Disable() return self:SetEnabled(false) end
+		function element:IsEnabled() return enabled end
+		function element:SetDisabled(v) return self:SetEnabled(not v) end
+		function element:IsDisabled() return not enabled end
+		function element:Destroy()
+			if f and f.cleanup then pcall(f.cleanup) f.cleanup = nil end
+			if rowF and rowF.Parent then rowF:Destroy() end
+			local i = table.find(card.items, item)
+			if i then table.remove(card.items, i) end
+			return self
 		end
 	end
 	return element, extra, id
@@ -27048,6 +27440,14 @@ local function wrapCard(card)
 		if def and o.Callback then task.spawn(o.Callback, true) end
 		return e
 	end
+	local function attach(e, extra)
+		if e and type(extra) == "table" then
+			for k, v in extra do
+				if e[k] == nil then e[k] = v end
+			end
+		end
+		return e
+	end
 	function Card_:AddSlider(o)
 		o = safeOpts(o)
 		local min, max = tonumber(o.Min or o.Minimum) or 0, tonumber(o.Max or o.Maximum) or 100
@@ -27055,8 +27455,9 @@ local function wrapCard(card)
 		if def == nil then def = o.Value end
 		if def == nil then def = min end
 		local inc = tonumber(o.Increment or o.Step or o.Rounding) or 1
-		return (build(card, { Name = nm(o), Description = ds(o), Default = def, Flag = o.Flag, Save = o.Save, Callback = o.Callback },
-			function(n, d) Slider(card, n, d, def, min, max, inc) end))
+		local e, extra = build(card, { Name = nm(o), Description = ds(o), Default = def, Flag = o.Flag, Save = o.Save, Callback = o.Callback },
+			function(n, d) return Slider(card, n, d, def, min, max, inc) end)
+		return attach(e, extra)
 	end
 	function Card_:AddDropdown(o)
 		o = safeOpts(o)
@@ -27064,46 +27465,57 @@ local function wrapCard(card)
 		local multi = o.Multi or o.Multiple or false
 		local def = o.Default
 		if def == nil then def = o.Value end
-		local e, refresh = build(card, { Name = nm(o), Description = ds(o), Default = def, Flag = o.Flag, Save = o.Save, Callback = o.Callback },
+		local e, extra = build(card, { Name = nm(o), Description = ds(o), Default = def, Flag = o.Flag, Save = o.Save, Callback = o.Callback },
 			function(n, d) return Dropdown(card, n, d, opts, multi, def) end)
-		if e then function e:SetOptions(items) return refresh(items) end end
-		return e
+		return attach(e, extra)
 	end
 	function Card_:AddColorPicker(o)
 		o = safeOpts(o)
 		local def = o.Default
 		if def == nil then def = o.Value end
-		return (build(card, { Name = nm(o), Description = ds(o), Default = def, Flag = o.Flag, Save = o.Save, Callback = o.Callback },
-			function(n, d) Picker(card, n, d, def) end))
+		local e, extra = build(card, { Name = nm(o), Description = ds(o), Default = def, Flag = o.Flag, Save = o.Save, Callback = o.Callback },
+			function(n, d) return Picker(card, n, d, def, o.Presets or o.Colors or o.Palette) end)
+		return attach(e, extra)
 	end
 	function Card_:AddColorpicker(o) return Card_:AddColorPicker(o) end
 	function Card_:AddInput(o)
 		o = safeOpts(o)
 		local def = o.Default
 		if def == nil then def = o.Value end
-		return (build(card, { Name = nm(o), Description = ds(o), Default = def, Flag = o.Flag, Save = o.Save, Callback = o.Callback },
-			function(n, d) Input(card, n, d, o.Placeholder or o.PlaceHolder or o.Hint or "", def) end))
+		local e, extra = build(card, { Name = nm(o), Description = ds(o), Default = def, Flag = o.Flag, Save = o.Save, Callback = o.Callback },
+			function(n, d) return Input(card, n, d, o.Placeholder or o.PlaceHolder or o.Hint or "", def) end)
+		return attach(e, extra)
 	end
 	function Card_:AddTextarea(o)
 		o = safeOpts(o)
 		local def = o.Default
 		if def == nil then def = o.Value end
-		return (build(card, { Name = nm(o), Description = ds(o), Default = def, Flag = o.Flag, Save = o.Save, Callback = o.Callback },
-			function(n, d) Textarea(card, n, d, o.Placeholder or o.PlaceHolder or "", def) end))
+		local e, extra = build(card, { Name = nm(o), Description = ds(o), Default = def, Flag = o.Flag, Save = o.Save, Callback = o.Callback },
+			function(n, d) return Textarea(card, n, d, o.Placeholder or o.PlaceHolder or "", def) end)
+		return attach(e, extra)
 	end
 	function Card_:AddKeybind(o)
 		o = safeOpts(o)
 		local def = o.Default
 		if def == nil then def = o.Value end
-		local e = build(card, {
+		local extraOpts = {
+			Mode = o.Mode or o.BindMode or o.KeyMode or o.PressMode,
+			Release = o.Release or o.Released or o.OnRelease,
+			Hold = o.Hold or o.Held or o.OnHold,
+			Toggle = o.Toggle or o.Toggled,
+		}
+		local e, extra = build(card, {
 			Name = nm(o), Description = ds(o), Flag = o.Flag, Save = o.Save, Callback = o.Changed or o.OnChanged,
-		}, function(n, d) Keybind(card, n, d, def or "None", o.IsMenu == true, o.Callback or o.Pressed) end)
+		}, function(n, d) return Keybind(card, n, d, def or "None", o.IsMenu == true, o.Callback or o.Pressed, extraOpts) end)
 		refreshHud()
-		return e
+		return attach(e, extra)
 	end
 	function Card_:AddButton(o)
 		o = safeOpts(o)
-		Button(card, o.Name or o.Title or "Button", ds(o), o.Text or o.Button or o.ButtonText or "Run", o.Badge, o.Callback)
+		local text = o.Text or o.Button or o.ButtonText or "Run"
+		local e, extra = build(card, { Name = o.Name or o.Title or "Button", Description = ds(o), Save = false },
+			function(n, d) return Button(card, n, d, text, o.Badge, o.Callback) end)
+		return attach(e, extra)
 	end
 	function Card_:AddParagraph(o)
 		if type(o) == "string" then return Paragraph(card, o, "") end
@@ -27122,13 +27534,16 @@ local function wrapCard(card)
 	end
 	function Card_:AddProgressBar(o)
 		o = safeOpts(o)
-		return ProgressBar(card, o.Title or o.Name or "Progress", ds(o), o.Value or o.Default or 0, o.Max or o.Maximum or 100)
+		local e, extra = build(card, { Name = o.Title or o.Name or "Progress", Description = ds(o), Save = false },
+			function(n, d) return ProgressBar(card, n, d, o.Value or o.Default or 0, o.Max or o.Maximum or 100) end)
+		return attach(e, extra)
 	end
 	function Card_:AddCode(o)
 		o = safeOpts(o)
 		local def = o.Default or o.Value or o.Code or ""
-		return (build(card, { Name = nm(o), Description = ds(o), Default = def, Flag = o.Flag, Save = o.Save, Callback = o.Callback },
-			function(n, d) Textarea(card, n, d, o.Placeholder or "", def) end))
+		local e, extra = build(card, { Name = nm(o), Description = ds(o), Default = def, Flag = o.Flag, Save = o.Save, Callback = o.Callback },
+			function(n, d) return Textarea(card, n, d, o.Placeholder or "", def) end)
+		return attach(e, extra)
 	end
 	function Card_:AddSection(o) return addCard(card.page, o or {}) end
 	function Card_:AddTag(o)
@@ -27275,7 +27690,7 @@ function Window:SetIconSize(px)
 	logo.Size = UDim2.fromOffset(px, px)
 	logo.Position = UDim2.fromOffset(12, math.max(0, math.floor((TOP - px) / 2)))
 	topTitle.Position = UDim2.fromOffset(12 + px + 6, 0)
-	topTitle.Size = UDim2.new(1, -(12 + px + 6 + MI.actionW), 1, -1)
+	topTitle.Size = UDim2.new(1, -(12 + px + 6 + MI.actionW + 8), 1, -1)
 end
 function Window:SetSize(w, h)
 	if type(w) == "string" then w, h = tonumber(w), tonumber(h) end
@@ -27364,7 +27779,7 @@ function Window:SetWatermark(v)
 			showPanel(watermark, false, UDim2.fromOffset(-14, 0))
 		else
 			watermarkLabel.Text = v
-			watermarkLabel.Size = UDim2.fromOffset(math.ceil(textWidth(v, 12, SEMI)) + 2, 20)
+			watermarkLabel.Size = UDim2.fromOffset(math.min(math.ceil(textWidth(v, 12, SEMI)) + 2, TOUCH and 210 or 280), 20)
 			showPanel(watermark, true, UDim2.fromOffset(-14, 0))
 		end
 	else
@@ -27618,7 +28033,8 @@ function Window:IsLocked() return lockedAll end
 local function openDialog(o)
 	o = type(o) == "table" and o or {}
 	local host = new("TextButton", { Name = "AtlasDialog", Size = UDim2.fromScale(1, 1), BackgroundColor3 = Color3.new(0, 0, 0), BackgroundTransparency = 0.45, ZIndex = 100, Parent = gui })
-	local card = new("Frame", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(334, 0), AutomaticSize = Enum.AutomaticSize.Y, BackgroundColor3 = C.bg, ZIndex = 101, Active = true, Parent = host })
+	local dlgW = math.clamp(math.floor(workspace.CurrentCamera.ViewportSize.X / math.max(BASE, 0.01) - 36), 240, 334)
+	local card = new("Frame", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(dlgW, 0), AutomaticSize = Enum.AutomaticSize.Y, BackgroundColor3 = C.bg, ZIndex = 101, Active = true, Parent = host })
 	corner(card, 12)
 	stroke(card)
 	shadow(card, 32, 0.4, 10)
