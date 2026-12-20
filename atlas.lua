@@ -1,6 +1,6 @@
--- Atlas UI Library1  |  local Atlas = loadstring(game:HttpGet(URL))()
+-- Atlas UI Library  |  local Atlas = loadstring(game:HttpGet(URL))()
 -- Funciona no PC e no celular. Ícones: nomes embutidos ("dashboard"), "rbxassetid://..."
--- ou Nebula Icons no formato "Pack:nome" (ex.: "Lucide:house", "Phosphor:hand", "Material:view_in_ar")
+-- ou ícones no formato "Pack:nome" (ex.: "lucide:house", "solar:home-linear", "craft:cog-settings-01-stroke")
 if not game:IsLoaded() then game.Loaded:Wait() end
 
 local Players = game:GetService("Players")
@@ -108,8 +108,8 @@ end
 
 local assetCache = {}
 local ALIAS = { folder_open = "folder", search_off = "search", cloud_upload = "upload", cloud_off = "wifi_off" }
--- ===================== WindUI icon packs (lucide, solar, craft, geist, sfsymbols, gravity) =====================
-local WINUI_ICON_PACKS = {
+-- ===================== Atlas built-in icon packs (lucide, solar, craft, geist, sfsymbols, gravity) =====================
+local ATLAS_ICON_PACKS = {
 	lucide = {
 ["a-arrow-down"]="rbxassetid://92867583610071",
 ["a-arrow-up"]="rbxassetid://132318504999733",
@@ -24300,7 +24300,7 @@ ImageRectSize=Vector2.new(128,128),
 },
 }
 local ICON_PACKS = {}
-for k, v in WINUI_ICON_PACKS do ICON_PACKS[k] = v end
+for k, v in ATLAS_ICON_PACKS do ICON_PACKS[k] = v end
 local ICON_STATE = { defaultPack = "lucide" }
 local function asset(name)
 	if assetCache[name] ~= nil then return assetCache[name] end
@@ -24529,19 +24529,6 @@ function IconLib.resolvePack(key, packName)
 	end
 	return nil
 end
-function IconLib.nebula(name)
-	local pack, key = name:match("^([%w_%-]+):(.+)$")
-	if not pack then return nil end
-	local ok, result = pcall(function()
-		G.__ATLAS_NEBULA = G.__ATLAS_NEBULA or loadstring(game:HttpGet("https://raw.nebulasoftworks.xyz/nebula-icon-library-loader"))()
-		local id = G.__ATLAS_NEBULA:GetIcon(key, pack)
-		assert(id, "ícone não existe")
-		return type(id) == "number" and "rbxassetid://" .. id or tostring(id):match("^%d+$") and "rbxassetid://" .. id or tostring(id)
-	end)
-	if ok then return result end
-	warn("[Atlas] Nebula Icons " .. name .. ": " .. tostring(result))
-	return nil
-end
 function IconLib.resolve(name, packHint)
 	if name == nil then return nil end
 	if type(name) == "number" then return { image = "rbxassetid://" .. name } end
@@ -24560,9 +24547,7 @@ function IconLib.resolve(name, packHint)
 	if pack then
 		local spec = IconLib.resolvePack(key, pack)
 		if spec then return spec end
-		local img = IconLib.nebula(name)
-		if img then return { image = img } end
-		return nil
+		return IconLib.resolvePack(key, nil)
 	end
 	return IconLib.resolvePack(name, nil)
 end
@@ -24709,6 +24694,7 @@ local DUR, FAST = 0.26, 0.16
 local function lerp(a, b, t)
 	local k = typeof(a)
 	if k == "number" then return a + (b - a) * t end
+	if k == "Vector2" then return a + (b - a) * t end
 	if k == "UDim" then return UDim.new(lerp(a.Scale, b.Scale, t), lerp(a.Offset, b.Offset, t)) end
 	return a:Lerp(b, t)
 end
@@ -24800,7 +24786,22 @@ local function isCompactView()
 	return (UIS.TouchEnabled and math.min(v.X, v.Y) < 700) or v.X < 640
 end
 local COMPACT = isCompactView()
-local WIDTH, HEIGHT, TOP = COMPACT and 400 or 660, 480, 40
+local MI = {
+	mobile = options.Mobile ~= nil and options.Mobile == true or (options.Mobile == nil and ((UIS.TouchEnabled and (not UIS.KeyboardEnabled or math.min(viewport.X, viewport.Y) < 700)) or COMPACT)),
+	safeTop = 0, safeBottom = TOUCH and 12 or 0, safeLeft = 0, safeRight = 0,
+	rowH = TOUCH and 40 or 32, ctrlH = TOUCH and 32 or 26, sideH = TOUCH and 52 or 43,
+	tabH = TOUCH and 34 or 30, tabC = TOUCH and 40 or 36, tabRowH = TOUCH and 38 or 30,
+	btnW = TOUCH and 32 or 27, btnH = TOUCH and 32 or 28, actionW = TOUCH and 272 or 300,
+	hudHeadH = TOUCH and 38 or 32, hudRowH = TOUCH and 22 or 18,
+}
+pcall(function()
+	local inset = game:GetService("GuiService"):GetGuiInset()
+	if inset then
+		MI.safeTop = math.max(0, tonumber(inset.Y) or 0)
+		MI.safeLeft = math.max(0, tonumber(inset.X) or 0)
+	end
+end)
+local WIDTH, HEIGHT, TOP = COMPACT and 400 or 660, 480, TOUCH and 48 or 40
 local customSize = false
 do
 	local sw, sh
@@ -24819,7 +24820,7 @@ end
 
 local function computeScale()
 	local v = workspace.CurrentCamera.ViewportSize
-	local fit = math.min((v.X - 16) / WIDTH, (v.Y - 16) / HEIGHT)
+	local fit = math.min((v.X - 16 - MI.safeLeft - MI.safeRight) / WIDTH, (v.Y - 16 - MI.safeTop - MI.safeBottom) / HEIGHT)
 	if not UIS.TouchEnabled then fit = math.min(1, fit) end
 	return math.clamp(fit, 0.45, 1.3) * userScale
 end
@@ -25098,8 +25099,10 @@ local topLine = new("Frame", { BackgroundColor3 = C.line, Size = UDim2.new(1, 0,
 local function clampWindow(x, y)
 	local v = workspace.CurrentCamera.ViewportSize
 	local sw, sh = WIDTH * BASE, HEIGHT * BASE
-	local minX, maxX = 8 + sw / 2 - v.X / 2, v.X / 2 - sw / 2 - 8
-	local minY, maxY = 8 + sh / 2 - v.Y / 2, v.Y / 2 - sh / 2 - 8
+	local padL, padR = 8 + MI.safeLeft, 8 + MI.safeRight
+	local padT, padB = 8 + MI.safeTop, 8 + MI.safeBottom
+	local minX, maxX = padL + sw / 2 - v.X / 2, v.X / 2 - sw / 2 - padR
+	local minY, maxY = padT + sh / 2 - v.Y / 2, v.Y / 2 - sh / 2 - padB
 	if minX > maxX then minX, maxX = 0, 0 end
 	if minY > maxY then minY, maxY = 0, 0 end
 	return math.clamp(x, minX, maxX), math.clamp(y, minY, maxY)
@@ -25113,27 +25116,27 @@ winReset = draggable(handle, win, 9, function(dragging)
 	tween(shadowNear, { BlurRadius = UDim.new(0, dragging and 62 or 45), Transparency = dragging and 0 or 0.08 }, DUR)
 	tween(shadowFar, { BlurRadius = UDim.new(0, dragging and 135 or 110) }, DUR)
 end, function() recenter() end, function(x, y) return clampWindow(x, y) end)
-local logo = icon("logo", 18, C.white, top, { Position = UDim2.fromOffset(12, 11) })
+local logo = icon("logo", 18, C.white, top, { Position = UDim2.fromOffset(12, math.floor((TOP - 18) / 2)) })
 if options.Icon then IconLib.set(logo, options.Icon, C.white) end
 local function rich(t) return (tostring(t):gsub("&", "&amp;"):gsub("<", "&lt;"):gsub(">", "&gt;")) end
-local topTitle = label(top, "", 13, C.white, SEMI, { RichText = true, Position = UDim2.fromOffset(36, 0), Size = UDim2.new(1, -320, 1, -1) })
+local topTitle = label(top, "", 13, C.white, SEMI, { RichText = true, Position = UDim2.fromOffset(36, 0), Size = UDim2.new(1, -(36 + MI.actionW), 1, -1) })
 local function paintTitle()
 	local sub = options.Author or options.Subtitle
 	topTitle.Text = rich(options.Title or "Atlas") .. ((sub and sub ~= "") and (' <font color="#85858e" weight="Medium">' .. rich(sub) .. '</font>') or "")
 end
 paintTitle()
 
-local actions = new("Frame", { AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -8, 0.5, 0), Size = UDim2.fromOffset(300, 28), Parent = top })
+local actions = new("Frame", { AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -8, 0.5, 0), Size = UDim2.fromOffset(MI.actionW, MI.btnH), Parent = top })
 list(actions, 0, true, { HorizontalAlignment = Enum.HorizontalAlignment.Right, VerticalAlignment = Enum.VerticalAlignment.Center })
 local function topButton(name, order)
-	local b = new("TextButton", { Size = UDim2.fromOffset(27, 28), BackgroundColor3 = C.ctl, BackgroundTransparency = 1, LayoutOrder = order, Parent = actions })
-	corner(b, 6)
+	local b = new("TextButton", { Size = UDim2.fromOffset(MI.btnW, MI.btnH), BackgroundColor3 = C.ctl, BackgroundTransparency = 1, LayoutOrder = order, Parent = actions })
+	corner(b, TOUCH and 8 or 6)
 	pressable(b)
-	icon(name, 16, C.white, b, { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5) })
+	icon(name, TOUCH and 18 or 16, C.white, b, { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5) })
 	return b
 end
 local cloudBtn, searchBtn = topButton("s_cloud", 1), topButton("s_search", 2)
-local searchBox = new("Frame", { Size = UDim2.fromOffset(0, 26), BackgroundColor3 = C.ctl, ClipsDescendants = true, LayoutOrder = 3, Parent = actions })
+local searchBox = new("Frame", { Size = UDim2.fromOffset(0, TOUCH and 30 or 26), BackgroundColor3 = C.ctl, ClipsDescendants = true, LayoutOrder = 3, Parent = actions })
 corner(searchBox, 7)
 local searchStroke = stroke(searchBox, hex("8a8a92"))
 searchStroke.Transparency = 1
@@ -25141,19 +25144,19 @@ local searchInput = TextInput(searchBox, "Search...", 12, { Position = UDim2.fro
 local miniBtn, closeBtn = topButton("remove", 4), topButton("close", 5)
 
 local body = Layer(root, { Position = UDim2.fromOffset(0, TOP), Size = UDim2.new(1, 0, 1, -TOP), ClipsDescendants = true })
-local SIDE = 43
+local SIDE = MI.sideH
 local pageArea = new("Frame", { Size = UDim2.new(1, 0, 0, HEIGHT - TOP - SIDE), ClipsDescendants = true, Parent = body.content })
 local side = new("Frame", { Position = UDim2.fromOffset(0, HEIGHT - TOP - SIDE), Size = UDim2.new(1, 0, 0, SIDE), Parent = body.content })
 new("Frame", { BackgroundColor3 = C.line, Size = UDim2.new(1, 0, 0, 1), Parent = side })
-local tabRow = new("ScrollingFrame", { Size = UDim2.new(1, -20, 0, 30), Position = UDim2.fromOffset(10, 7), ScrollBarThickness = 0, CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.X, ScrollingDirection = Enum.ScrollingDirection.X, Parent = side })
+local tabRow = new("ScrollingFrame", { Size = UDim2.new(1, -20, 0, MI.tabRowH), Position = UDim2.fromOffset(10, 6), ScrollBarThickness = 0, CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.X, ScrollingDirection = Enum.ScrollingDirection.X, Parent = side })
 list(tabRow, 4, true, { VerticalAlignment = Enum.VerticalAlignment.Center })
 
 -- redimensionar pela alça no canto (mouse e toque)
 local resizable = options.Resizable == true or (options.Resizable == nil and not COMPACT)
 local fullscreen = false
 local savedState
-local grip = new("TextButton", { Name = "ResizeGrip", AnchorPoint = Vector2.new(1, 1), Position = UDim2.fromScale(1, 1), Size = UDim2.fromOffset(18, 18), BackgroundTransparency = 1, ZIndex = 60, Parent = win, Visible = resizable })
-new("Frame", { AnchorPoint = Vector2.new(1, 1), Position = UDim2.fromScale(1, 1), Size = UDim2.fromOffset(8, 8), BackgroundColor3 = C.line, Parent = grip })
+local grip = new("TextButton", { Name = "ResizeGrip", AnchorPoint = Vector2.new(1, 1), Position = UDim2.fromScale(1, 1), Size = UDim2.fromOffset(TOUCH and 28 or 18, TOUCH and 28 or 18), BackgroundTransparency = 1, ZIndex = 60, Parent = win, Visible = resizable })
+new("Frame", { AnchorPoint = Vector2.new(1, 1), Position = UDim2.fromScale(1, 1), Size = UDim2.fromOffset(TOUCH and 11 or 8, TOUCH and 11 or 8), BackgroundColor3 = C.line, Parent = grip })
 corner(grip:FindFirstChildWhichIsA("Frame"), 2)
 
 local function applyGeometry()
@@ -25215,7 +25218,7 @@ local overlay = new("Frame", { Size = UDim2.fromScale(1, 1), ZIndex = 20, Parent
 
 -- ===================== notificações =====================
 local notifFlag, toasts = true, {}
-local toastRoot = new("Frame", { AnchorPoint = Vector2.new(1, 1), Position = UDim2.new(1, -18, 1, -18), Size = UDim2.fromOffset(290, 0), ZIndex = 40, Parent = gui })
+local toastRoot = new("Frame", { AnchorPoint = Vector2.new(1, 1), Position = UDim2.new(1, -(18 + MI.safeRight), 1, -(18 + MI.safeBottom)), Size = UDim2.fromOffset(290, 0), ZIndex = 40, Parent = gui })
 scales[new("UIScale", { Scale = BASE, Parent = toastRoot })] = true
 local function restack()
 	local lower = toastRoot:GetAttribute("Lower") == true
@@ -25236,7 +25239,7 @@ local function setNotificationLower(v)
 	v = v == true
 	toastRoot:SetAttribute("Lower", v)
 	toastRoot.AnchorPoint = Vector2.new(1, v and 0 or 1)
-	toastRoot.Position = v and UDim2.new(1, -18, 0, 18) or UDim2.new(1, -18, 1, -18)
+	toastRoot.Position = v and UDim2.new(1, -(18 + MI.safeRight), 0, 18 + MI.safeTop) or UDim2.new(1, -(18 + MI.safeRight), 1, -(18 + MI.safeBottom))
 	restack()
 end
 local function removeToast(t)
@@ -25382,6 +25385,35 @@ end)
 local TABS, pages, cards, current = {}, {}, {}, nil
 
 local tabButtons = {}
+local function ensureTabVisible(btn)
+	if not btn then return end
+	local bx, bw = btn.AbsolutePosition.X, btn.AbsoluteSize.X
+	local rx, rw = tabRow.AbsolutePosition.X, tabRow.AbsoluteSize.X
+	if not (bw and rw and bw > 0 and rw > 0) then return end
+	local cur = tabRow.CanvasPosition.X
+	local target = cur
+	if bx < rx + 6 then
+		target = cur - (rx + 6 - bx)
+	elseif bx + bw > rx + rw - 6 then
+		target = cur + (bx + bw - (rx + rw - 6))
+	end
+	if math.abs(target - cur) > 0.5 then
+		local maxScroll = 100000
+		pcall(function() maxScroll = math.max(0, tabRow.AbsoluteCanvasSize.X - rw) end)
+		target = math.clamp(target, 0, maxScroll)
+		tween(tabRow, { CanvasPosition = Vector2.new(target, 0) }, 0.24, OUT)
+	end
+end
+on(tabRow.InputChanged, function(i)
+	if i.UserInputType ~= Enum.UserInputType.MouseWheel then return end
+	local d = (i.Position and i.Position.Z) or 0
+	if d == 0 then return end
+	local cur = tabRow.CanvasPosition.X
+	local maxScroll = 100000
+	pcall(function() maxScroll = math.max(0, tabRow.AbsoluteCanvasSize.X - tabRow.AbsoluteWindowSize.X) end)
+	local target = math.clamp(cur - d * 48, 0, math.max(0, math.min(maxScroll, 100000)))
+	tween(tabRow, { CanvasPosition = Vector2.new(target, 0) }, 0.16, OUT)
+end)
 local function cancelFade(L)
 	if not L then return end
 	L.fadeToken = (L.fadeToken or 0) + 1
@@ -25398,11 +25430,12 @@ local function selectTab(id, instant)
 	current = id
 	for key, b in tabButtons do
 		local active = key == id
-		tween(b.btn, { Size = UDim2.fromOffset(active and b.wide or 36, 30), BackgroundTransparency = active and 0 or 1 })
+		tween(b.btn, { Size = UDim2.fromOffset(active and b.wide or MI.tabC, MI.tabH), BackgroundTransparency = active and 0 or 1 })
 		tween(b.stroke, { Transparency = active and 0 or 1 })
 		tween(b.icon, { ImageColor3 = active and C.white or C.mid })
 		tween(b.text, { TextTransparency = active and 0 or 1 })
 	end
+	if tabButtons[id] then task.defer(function() ensureTabVisible(tabButtons[id].btn) end) end
 	if from and from ~= to then
 		cancelFade(from.layer)
 		from.layer.host.Visible = false
@@ -25430,13 +25463,15 @@ local function addTab(name, iconName)
 	pages[id] = { layer = layer, sf = sf, cols = cols, name = name, counts = { 0, 0 }, created = 0 }
 	local active = i == 1
 	if active then current = id end
-	local wide = 12 + 17 + 8 + math.ceil(textWidth(name, 13, SEMI)) + 12
-	local b = new("TextButton", { Size = UDim2.fromOffset(active and wide or 36, 30), BackgroundColor3 = C.head, BackgroundTransparency = active and 0 or 1, ClipsDescendants = true, LayoutOrder = i, Parent = tabRow })
-	corner(b, 8)
+	local padL = TOUCH and 12 or 10
+	local textX = padL + 17 + (TOUCH and 9 or 8)
+	local wide = textX + math.ceil(textWidth(name, 13, SEMI)) + (TOUCH and 14 or 12)
+	local b = new("TextButton", { Size = UDim2.fromOffset(active and wide or MI.tabC, MI.tabH), BackgroundColor3 = C.head, BackgroundTransparency = active and 0 or 1, ClipsDescendants = true, LayoutOrder = i, Parent = tabRow })
+	corner(b, TOUCH and 9 or 8)
 	local st = stroke(b)
 	st.Transparency = active and 0 or 1
-	local ic = icon(iconName, 17, active and C.white or C.mid, b, { Position = UDim2.fromOffset(10, 6) })
-	local tx = label(b, name, 13, C.white, SEMI, { Position = UDim2.fromOffset(35, 0), Size = UDim2.new(0, wide, 1, 0), TextTransparency = active and 0 or 1 })
+	local ic = icon(iconName, 17, active and C.white or C.mid, b, { Position = UDim2.fromOffset(padL, math.floor((MI.tabH - 17) / 2)) })
+	local tx = label(b, name, 13, C.white, SEMI, { Position = UDim2.fromOffset(textX, 0), Size = UDim2.new(0, wide, 1, 0), TextTransparency = active and 0 or 1 })
 	tabButtons[id] = { btn = b, stroke = st, icon = ic, text = tx, wide = wide }
 	local press = new("UIScale", { Parent = b })
 	on(b.Activated, function()
@@ -25548,15 +25583,17 @@ end
 
 local function Toggle(card, name, desc, default, badge, onChange)
 	local id, value = card.prefix .. name, default == true
-	local f, n = row(card, name, desc, 32, 0, 44, badge)
-	local sw = new("Frame", { AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, 0, 0.5, 0), Size = UDim2.fromOffset(34, 20), BackgroundColor3 = C.ctl, Parent = f })
-	corner(sw, 10)
-	local knob = new("Frame", { Size = UDim2.fromOffset(14, 14), Position = UDim2.fromOffset(3, 3), BackgroundColor3 = C.dim, Parent = sw })
-	corner(knob, 7)
+	local f, n = row(card, name, desc, MI.rowH, 0, TOUCH and 52 or 44, badge)
+	local swW, swH = TOUCH and 42 or 34, TOUCH and 24 or 20
+	local kH, kOff = TOUCH and 16 or 14, TOUCH and 4 or 3
+	local sw = new("Frame", { AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, 0, 0.5, 0), Size = UDim2.fromOffset(swW, swH), BackgroundColor3 = C.ctl, Parent = f })
+	corner(sw, math.floor(swH / 2))
+	local knob = new("Frame", { Size = UDim2.fromOffset(kH, kH), Position = UDim2.fromOffset(kOff, kOff), BackgroundColor3 = C.dim, Parent = sw })
+	corner(knob, math.floor(kH / 2))
 	local hover, down = false, false
 	local function paint(dur)
-		local w = down and 18 or hover and 16 or 14
-		tween(knob, { Size = UDim2.fromOffset(w, 14), Position = UDim2.fromOffset(value and 31 - w or 3, 3), BackgroundColor3 = value and C.bg or C.dim }, dur or FAST)
+		local w = down and (kH + 4) or hover and (kH + 2) or kH
+		tween(knob, { Size = UDim2.fromOffset(w, kH), Position = UDim2.fromOffset(value and (swW - kOff - w) or kOff, kOff), BackgroundColor3 = value and C.bg or C.dim }, dur or FAST)
 		tween(sw, { BackgroundColor3 = value and C.light or C.ctl }, dur or FAST)
 		tween(n, { TextColor3 = value and C.white or C.text }, DUR)
 	end
@@ -25596,9 +25633,9 @@ end
 
 local function Check(card, name, desc, badge, default)
 	local id, value = card.prefix .. name, default == true
-	local f, n = row(card, name, desc, 32, 30, 0, badge)
-	local box, paint, bs = CheckBox(f, 20, 16)
-	box.Position = UDim2.new(0, 10, 0.5, 0)
+	local f, n = row(card, name, desc, MI.rowH, TOUCH and 34 or 30, 0, badge)
+	local box, paint, bs = CheckBox(f, TOUCH and 24 or 20, TOUCH and 18 or 16)
+	box.Position = UDim2.new(0, TOUCH and 12 or 10, 0.5, 0)
 	local function set(v)
 		value = v == true
 		paint(value)
@@ -25638,14 +25675,14 @@ local function Slider(card, name, desc, default, min, max, inc)
 	default = snap(default)
 	local id = card.prefix .. name
 	local goal, cur, shown = default, default, default
-	local f = row(card, name, desc, 50, 0, 40)
+	local f = row(card, name, desc, TOUCH and 56 or 50, 0, 40)
 	local setNumber = Odometer(f, 12, C.mid, MEDIUM, default, { AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, 0, 0, 2) })
 	local track = new("Frame", { Position = UDim2.fromOffset(0, 37), Size = UDim2.new(1, 0, 0, 6), BackgroundColor3 = hex("36363c"), Parent = f })
 	corner(track, 3)
 	local fill = new("Frame", { Size = UDim2.fromScale((default - min) / range, 1), BackgroundColor3 = C.light, Parent = track })
 	corner(fill, 3)
-	local thumb = new("Frame", { Size = UDim2.fromOffset(22, 13), BackgroundColor3 = C.white, AnchorPoint = Vector2.new((default - min) / range, 0.5), Position = UDim2.fromScale((default - min) / range, 0.5), Parent = track })
-	corner(thumb, 7)
+	local thumb = new("Frame", { Size = UDim2.fromOffset(TOUCH and 26 or 22, TOUCH and 16 or 13), BackgroundColor3 = C.white, AnchorPoint = Vector2.new((default - min) / range, 0.5), Position = UDim2.fromScale((default - min) / range, 0.5), Parent = track })
+	corner(thumb, TOUCH and 8 or 7)
 	local ts = new("UIScale", { Parent = thumb })
 	local rolled = 0
 	local function roll() -- o número espera 180ms entre uma rolagem e outra
@@ -25672,7 +25709,7 @@ local function Slider(card, name, desc, default, min, max, inc)
 			log(id)
 		end
 	end
-	local hit = new("TextButton", { Position = UDim2.fromOffset(0, 31), Size = UDim2.new(1, 0, 0, 18), ZIndex = 3, Parent = f })
+	local hit = new("TextButton", { Position = UDim2.fromOffset(0, TOUCH and 28 or 31), Size = UDim2.new(1, 0, 0, TOUCH and 27 or 18), ZIndex = 3, Parent = f })
 	local dragging = false
 	on(hit.MouseEnter, function() if not dragging then tween(ts, { Scale = 1.12 }, FAST) end end)
 	on(hit.MouseLeave, function() if not dragging then tween(ts, { Scale = 1 }, FAST) end end)
@@ -25695,9 +25732,9 @@ end
 
 local function Button(card, name, desc, text, badge, callback)
 	local id = card.prefix .. name
-	local f = row(card, name, desc, 32, 0, 84, badge)
-	local b = new("TextButton", { AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, 0, 0.5, 0), Size = UDim2.fromOffset(72, 26), BackgroundColor3 = C.ctl, Text = text, TextSize = 12, Parent = f })
-	corner(b, 7)
+	local f = row(card, name, desc, MI.rowH, 0, TOUCH and 98 or 84, badge)
+	local b = new("TextButton", { AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, 0, 0.5, 0), Size = UDim2.fromOffset(TOUCH and 86 or 72, MI.ctrlH), BackgroundColor3 = C.ctl, Text = text, TextSize = 12, Parent = f })
+	corner(b, TOUCH and 8 or 7)
 	pressable(b, C.ctl, C.hover)
 	on(b.Activated, function()
 		if callback then task.spawn(callback) end
@@ -25715,14 +25752,16 @@ local function Dropdown(card, name, desc, items, multi, default)
 	elseif not multi and items[1] then
 		selected[items[1]] = true
 	end
-	local f = row(card, name, desc, 32, 0, 112)
-	local b = new("TextButton", { AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, 0, 0.5, 0), Size = UDim2.fromOffset(104, 28), BackgroundColor3 = C.ctl, Parent = f })
-	corner(b, 7)
+	local f = row(card, name, desc, MI.rowH, 0, TOUCH and 126 or 112)
+	local b = new("TextButton", { AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, 0, 0.5, 0), Size = UDim2.fromOffset(TOUCH and 116 or 104, TOUCH and 34 or 28), BackgroundColor3 = C.ctl, Parent = f })
+	corner(b, TOUCH and 8 or 7)
 	pressable(b, C.ctl, C.ctl)
 	local text = label(b, "None", 12, C.white, nil, { Position = UDim2.fromOffset(12, 0), Size = UDim2.new(1, -34, 1, 0) })
 	local arrow = icon("s_chevron", 14, C.white, b, { AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -7, 0.5, 0) })
-	local height = math.min(#items * 30 + 10, 122)
-	local popup = Popup(b, 136, height, function() tween(arrow, { Rotation = 0 }) end)
+	local DD_ROW, DD_GAP = TOUCH and 36 or 28, TOUCH and 4 or 2
+	local function popupHeight() return math.min(#items * (DD_ROW + DD_GAP) + 10, TOUCH and 156 or 122) end
+	local height = popupHeight()
+	local popup = Popup(b, TOUCH and 150 or 136, height, function() tween(arrow, { Rotation = 0 }) end)
 	local sf = scrollArea(popup.panel)
 	list(sf, 2)
 	pad(sf, 5, 5, #items > 4 and 10 or 5, 5)
@@ -25742,7 +25781,7 @@ local function Dropdown(card, name, desc, items, multi, default)
 	for _, r in rows do r:Destroy() end
 	rows, paints = {}, {}
 	for i, it in items do
-		local r = new("TextButton", { Size = UDim2.new(1, 0, 0, 28), BackgroundColor3 = C.ctl, BackgroundTransparency = 1, LayoutOrder = i, Parent = sf })
+		local r = new("TextButton", { Size = UDim2.new(1, 0, 0, DD_ROW), BackgroundColor3 = C.ctl, BackgroundTransparency = 1, LayoutOrder = i, Parent = sf })
 		rows[#rows + 1] = r
 		corner(r, 6)
 		pressable(r)
@@ -25783,7 +25822,7 @@ local function Dropdown(card, name, desc, items, multi, default)
 		for it in selected do
 			if not table.find(items, it) then selected[it] = nil end
 		end
-		popup.resize(math.max(10, math.min(#items * 30 + 10, 122)))
+		popup.resize(math.max(10, popupHeight()))
 		build()
 		log(id)
 	end
@@ -25794,8 +25833,8 @@ local function Picker(card, name, desc, default)
 	local id = card.prefix .. name
 	if type(default) == "string" then default = Color3.fromHex(default) end
 	local h, s, v = (default or hex("4595e6")):ToHSV()
-	local f = row(card, name, desc, 32, 0, 44)
-	local swatch = new("TextButton", { AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -3, 0.5, 0), Size = UDim2.fromOffset(30, 18), BackgroundColor3 = C.white, Parent = f })
+	local f = row(card, name, desc, MI.rowH, 0, TOUCH and 50 or 44)
+	local swatch = new("TextButton", { AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -3, 0.5, 0), Size = UDim2.fromOffset(TOUCH and 34 or 30, TOUCH and 22 or 18), BackgroundColor3 = C.white, Parent = f })
 	corner(swatch, 6)
 	stroke(swatch, hex("4a4a52"), 2)
 	local popup = Popup(swatch, 200, 228)
@@ -25899,8 +25938,8 @@ end
 
 local function Input(card, name, desc, placeholder, default)
 	local id = card.prefix .. name
-	local f = row(card, name, desc, 32, 0, 140)
-	local tb, holder = boxedInput(f, placeholder, "edit", UDim2.fromOffset(132, 26))
+	local f = row(card, name, desc, MI.rowH, 0, TOUCH and 154 or 140)
+	local tb, holder = boxedInput(f, placeholder, "edit", UDim2.fromOffset(TOUCH and 142 or 132, MI.ctrlH))
 	holder.AnchorPoint, holder.Position = Vector2.new(1, 0.5), UDim2.new(1, 0, 0.5, 0)
 	tb.Text = default or ""
 	on(tb.FocusLost, function() log(id, tb.Text) end)
@@ -25921,14 +25960,14 @@ end
 local function Textarea(card, name, desc, placeholder, default)
 	local id = card.prefix .. name
 	card.n += 1
-	local outer = new("Frame", { Size = UDim2.new(1, 0, 0, 88), LayoutOrder = card.n, Parent = card.body })
+	local outer = new("Frame", { Size = UDim2.new(1, 0, 0, TOUCH and 98 or 88), LayoutOrder = card.n, Parent = card.body })
 	local inner = new("Frame", { Size = UDim2.fromScale(1, 1), Parent = outer })
 	card.items[#card.items + 1] = { f = outer, inner = inner, match = true, state = 1, text = ((name or "") .. " " .. (desc or "") .. " " .. (placeholder or "")):lower() }
 	label(inner, name, 13, C.text, nil, { Position = UDim2.fromOffset(0, 0), Size = UDim2.new(1, 0, 0, 17) })
 	if desc and desc ~= "" then
 		label(inner, desc, 11, C.dim, nil, { Position = UDim2.fromOffset(0, 16), Size = UDim2.new(1, 0, 0, 14) })
 	end
-	local box = new("Frame", { Position = UDim2.fromOffset(0, 34), Size = UDim2.new(1, 0, 0, 54), BackgroundColor3 = C.ctl, Parent = inner })
+	local box = new("Frame", { Position = UDim2.fromOffset(0, 34), Size = UDim2.new(1, 0, 0, TOUCH and 64 or 54), BackgroundColor3 = C.ctl, Parent = inner })
 	corner(box, 7)
 	local st = stroke(box, hex("8a8a92"))
 	st.Transparency = 1
@@ -25979,9 +26018,9 @@ local function Keybind(card, name, desc, key, isMenu, onPress)
 	if key == "" then key = "None" end
 	if TOUCH and isMenu then desc = "Use the floating button" end
 	local id = card.prefix .. name
-	local f = row(card, name, desc, 32, 0, 112)
-	local b = new("TextButton", { AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, 0, 0.5, 0), Size = UDim2.fromOffset(104, 26), BackgroundColor3 = C.ctl, Parent = f })
-	corner(b, 7)
+	local f = row(card, name, desc, MI.rowH, 0, TOUCH and 126 or 112)
+	local b = new("TextButton", { AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, 0, 0.5, 0), Size = UDim2.fromOffset(TOUCH and 116 or 104, MI.ctrlH), BackgroundColor3 = C.ctl, Parent = f })
+	corner(b, TOUCH and 8 or 7)
 	pressable(b, C.ctl, C.hover)
 	local im = icon("keyboard", 15, C.mid, b, { AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, 9, 0.5, 0) })
 	local text = label(b, key, 12, C.white, nil, { Position = UDim2.fromOffset(30, 0), Size = UDim2.new(1, -36, 1, 0), TextXAlignment = Enum.TextXAlignment.Center })
@@ -26007,7 +26046,7 @@ local function Keybind(card, name, desc, key, isMenu, onPress)
 			end
 			local count = 0
 			for _, c in gui:GetChildren() do if c.Name == "KeyButton" then count += 1 end end
-			floating = new("TextButton", { Name = "KeyButton", AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -18, 0.3, count * 46), Size = UDim2.fromOffset(110, 38), BackgroundColor3 = C.bg, Text = name, TextSize = 13, FontFace = font(SEMI), TextTruncate = Enum.TextTruncate.AtEnd, Parent = gui })
+			floating = new("TextButton", { Name = "KeyButton", AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -(18 + MI.safeRight), 0, MI.safeTop + 130 + count * (TOUCH and 54 or 46)), Size = UDim2.fromOffset(TOUCH and 124 or 110, TOUCH and 44 or 38), BackgroundColor3 = C.bg, Text = name, TextSize = 13, FontFace = font(SEMI), TextTruncate = Enum.TextTruncate.AtEnd, Parent = gui })
 			corner(floating, 10)
 			stroke(floating)
 			scales[new("UIScale", { Scale = BASE, Parent = floating })] = true
@@ -26031,16 +26070,16 @@ local function Keybind(card, name, desc, key, isMenu, onPress)
 end
 
 -- ===================== keybind list (HUD) =====================
-local hud = new("Frame", { Position = UDim2.fromOffset(18, 70), Size = UDim2.fromOffset(176, 0), AutomaticSize = Enum.AutomaticSize.Y, BackgroundColor3 = C.bg, Parent = gui })
+local hud = new("Frame", { Position = UDim2.fromOffset(18 + MI.safeLeft, 70 + MI.safeTop), Size = UDim2.fromOffset(176, 0), AutomaticSize = Enum.AutomaticSize.Y, BackgroundColor3 = C.bg, Parent = gui })
 corner(hud, 10)
 stroke(hud)
 shadow(hud, 36, 0.35, 14)
 list(hud, 0)
 local hudScale = new("UIScale", { Scale = BASE, Parent = hud })
 scales[hudScale] = true
-local hh = new("TextButton", { Size = UDim2.new(1, 0, 0, 32), BackgroundColor3 = C.head, LayoutOrder = 1, Parent = hud })
+local hh = new("TextButton", { Size = UDim2.new(1, 0, 0, MI.hudHeadH), BackgroundColor3 = C.head, LayoutOrder = 1, Parent = hud })
 roundTop(hh, 10)
-icon("s_kb", 16, C.dim, hh, { Position = UDim2.fromOffset(10, 8) })
+icon("s_kb", 16, C.dim, hh, { Position = UDim2.fromOffset(10, math.floor((MI.hudHeadH - 16) / 2)) })
 label(hh, "Keybinds", 12, C.white, SEMI, { Position = UDim2.fromOffset(34, 0), Size = UDim2.new(1, -40, 1, 0) })
 local hl = new("Frame", { Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, LayoutOrder = 2, Parent = hud })
 list(hl, 7)
@@ -26052,9 +26091,9 @@ function refreshHud()
 	local function addRow(nm, ky)
 		order += 1
 		ky = (ky == nil or ky == "") and "None" or tostring(ky)
-		local r = new("Frame", { Size = UDim2.new(1, 0, 0, 18), LayoutOrder = order, Parent = hl })
+		local r = new("Frame", { Size = UDim2.new(1, 0, 0, MI.hudRowH), LayoutOrder = order, Parent = hl })
 		label(r, tostring(nm or "Keybind"), 12, C.mid, nil, { Size = UDim2.new(1, -70, 1, 0) })
-		local k = new("TextLabel", { AnchorPoint = Vector2.new(1, 0), Position = UDim2.fromScale(1, 0), Size = UDim2.fromOffset(math.ceil(textWidth(ky, 11, MEDIUM)) + 14, 18), BackgroundColor3 = C.ctl, Text = ky, TextSize = 11, FontFace = font(MEDIUM), Parent = r })
+		local k = new("TextLabel", { AnchorPoint = Vector2.new(1, 0), Position = UDim2.fromScale(1, 0), Size = UDim2.fromOffset(math.ceil(textWidth(ky, 11, MEDIUM)) + 14, MI.hudRowH), BackgroundColor3 = C.ctl, Text = ky, TextSize = 11, FontFace = font(MEDIUM), Parent = r })
 		corner(k, 5)
 	end
 	for _, b in binds do if b.menu then hasMenu = true end end
@@ -26062,13 +26101,13 @@ function refreshHud()
 	for _, b in binds do addRow(b.name, b.key) end
 	if order == 0 then
 		order = 1
-		local r = new("Frame", { Size = UDim2.new(1, 0, 0, 18), LayoutOrder = 1, Parent = hl })
+		local r = new("Frame", { Size = UDim2.new(1, 0, 0, MI.hudRowH), LayoutOrder = 1, Parent = hl })
 		label(r, "No keybinds", 12, C.dim, nil, { Size = UDim2.new(1, 0, 1, 0), TextXAlignment = Enum.TextXAlignment.Center })
 	end
 end
 
 -- ===================== stat bar =====================
-local stats = new("Frame", { AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -18, 0, 18), Size = UDim2.fromOffset(0, 44), AutomaticSize = Enum.AutomaticSize.X, BackgroundColor3 = C.bg, Active = true, Parent = gui })
+local stats = new("Frame", { AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -(18 + MI.safeRight), 0, 18 + MI.safeTop), Size = UDim2.fromOffset(0, 44), AutomaticSize = Enum.AutomaticSize.X, BackgroundColor3 = C.bg, Active = true, Parent = gui })
 corner(stats, 14)
 stroke(stats)
 shadow(stats, 30, 0.45, 10)
@@ -26146,7 +26185,7 @@ if type(options.StatBar) == "table" and not setStatItems(options.StatBar) then
 end
 
 -- marca d'água (arrastável)
-local watermark = new("Frame", { AnchorPoint = Vector2.new(0, 1), Position = UDim2.new(0, 18, 1, -18), Size = UDim2.fromOffset(0, 32), AutomaticSize = Enum.AutomaticSize.X, BackgroundColor3 = C.bg, Active = true, Parent = gui })
+local watermark = new("Frame", { AnchorPoint = Vector2.new(0, 1), Position = UDim2.new(0, 18 + MI.safeLeft, 1, -(18 + MI.safeBottom)), Size = UDim2.fromOffset(0, 32), AutomaticSize = Enum.AutomaticSize.X, BackgroundColor3 = C.bg, Active = true, Parent = gui })
 local watermarkLabel
 do
 	corner(watermark, 10)
@@ -26718,7 +26757,7 @@ local function buildOpenButton(cfg)
 	if cfg.Enabled == false then return end
 	local title = cfg.Title or cfg.Text
 	local w = 46 + (title and (math.ceil(textWidth(title, 13, SEMI)) + 8) or 0)
-	local o = new("TextButton", { Name = "OpenButton", AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 8), Size = UDim2.fromOffset(w, 46), BackgroundColor3 = cfg.Color or C.bg, Parent = gui })
+	local o = new("TextButton", { Name = "OpenButton", AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 8 + MI.safeTop), Size = UDim2.fromOffset(w, TOUCH and 50 or 46), BackgroundColor3 = cfg.Color or C.bg, Parent = gui })
 	corner(o, cfg.CornerRadius or 14)
 	stroke(o, cfg.StrokeColor or C.line)
 	shadow(o, 20, 0.35, 6)
@@ -26847,7 +26886,7 @@ local function setSearch(open)
 	open = open == true
 	if searching == open and not open then return end
 	searching = open
-	tween(searchBox, { Size = UDim2.fromOffset(open and 128 or 0, 26) })
+	tween(searchBox, { Size = UDim2.fromOffset(open and (TOUCH and 112 or 128) or 0, TOUCH and 30 or 26) })
 	tween(searchStroke, { Transparency = 1 })
 	if open then
 		searchInput:CaptureFocus()
@@ -26890,6 +26929,12 @@ on(UIS.InputBegan, function(i)
 		return
 	end
 	if UIS:GetFocusedTextBox() then return end
+	if key == "Tab" and not hidden then
+		local shift = false
+		pcall(function() shift = UIS:IsKeyDown(Enum.KeyCode.LeftShift) or UIS:IsKeyDown(Enum.KeyCode.RightShift) end)
+		if shift then Window:PrevTab() else Window:NextTab() end
+		return
+	end
 	if key == menuKey then
 		setHidden(not hidden)
 		notify("Menu", hidden and ("Hidden, press " .. menuKey .. " to open") or "Opened", "info")
@@ -27092,7 +27137,7 @@ local function wrapCard(card)
 		return Paragraph(card, o.Title or o.Name or o.Label or o.Text or "", o.Content or o.Description or o.Desc or "")
 	end
 
-	-- aliases no estilo WindUI
+	-- atalhos no estilo Atlas (sintaxe curta)
 	Card_.Toggle = Card_.AddToggle
 	Card_.Checkbox = Card_.AddCheckbox
 	Card_.Check = Card_.AddCheckbox
@@ -27138,6 +27183,10 @@ local function makeTabApi(page)
 	function Tab:Close() Window:Close() end
 	function Tab:GetName() return pages[page] and pages[page].name or "" end
 	function Tab:GetIndex() for i, t in TABS do if t[1] == page then return i end end end
+	function Tab:GetIcon() for i, t in TABS do if t[1] == page then return t[2] end end end
+	function Tab:IsActive() return page == current end
+	function Tab:Next() selectTab(page) return Window:NextTab() end
+	function Tab:Prev() selectTab(page) return Window:PrevTab() end
 	function Tab:LockAll() Window:LockAll() end
 	function Tab:UnlockAll() Window:UnlockAll() end
 	function Tab:GetLocked() return Window:GetLocked() end
@@ -27226,7 +27275,7 @@ function Window:SetIconSize(px)
 	logo.Size = UDim2.fromOffset(px, px)
 	logo.Position = UDim2.fromOffset(12, math.max(0, math.floor((TOP - px) / 2)))
 	topTitle.Position = UDim2.fromOffset(12 + px + 6, 0)
-	topTitle.Size = UDim2.new(1, -(12 + px + 6 + 300), 1, -1)
+	topTitle.Size = UDim2.new(1, -(12 + px + 6 + MI.actionW), 1, -1)
 end
 function Window:SetSize(w, h)
 	if type(w) == "string" then w, h = tonumber(w), tonumber(h) end
@@ -27365,6 +27414,37 @@ function Window:SelectTab(tab)
 		return makeTabApi(tab)
 	end
 	return nil
+end
+function Window:NextTab()
+	if #TABS == 0 then return nil end
+	local idx = 1
+	for i, t in ipairs(TABS) do if t[1] == current then idx = i break end end
+	local t = TABS[idx % #TABS + 1]
+	if t then selectTab(t[1]) return makeTabApi(t[1]) end
+	return nil
+end
+function Window:PrevTab()
+	if #TABS == 0 then return nil end
+	local idx = 1
+	for i, t in ipairs(TABS) do if t[1] == current then idx = i break end end
+	local t = TABS[(idx - 2) % #TABS + 1]
+	if t then selectTab(t[1]) return makeTabApi(t[1]) end
+	return nil
+end
+function Window:GetCurrentTab()
+	return current and makeTabApi(current) or nil
+end
+function Window:GetTabs()
+	local out = {}
+	for i, t in ipairs(TABS) do
+		out[#out + 1] = { id = t[1], Index = i, Name = t[3], Icon = t[2], Active = t[1] == current, Tab = makeTabApi(t[1]) }
+	end
+	return out
+end
+function Window:IsMobile() return MI.mobile end
+function Window:IsTouch() return TOUCH end
+function Window:GetSafeArea()
+	return { Top = MI.safeTop, Bottom = MI.safeBottom, Left = MI.safeLeft, Right = MI.safeRight }
 end
 function Window:Section(o) return self:AddTab(o) end
 function Window:Divider()
