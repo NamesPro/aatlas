@@ -1,4 +1,4 @@
--- Atlas UI Library  |  local Atlas = loadstring(game:HttpGet(URL))()
+-- Atlas UI Library1  |  local Atlas = loadstring(game:HttpGet(URL))()
 -- Funciona no PC e no celular. Ícones: nomes embutidos ("dashboard"), "rbxassetid://..."
 -- ou Nebula Icons no formato "Pack:nome" (ex.: "Lucide:house", "Phosphor:hand", "Material:view_in_ar")
 if not game:IsLoaded() then game.Loaded:Wait() end
@@ -24713,81 +24713,9 @@ local function lerp(a, b, t)
 	return a:Lerp(b, t)
 end
 
-local fx = setmetatable({}, { __mode = "k" })
-local base = setmetatable({}, { __mode = "k" })
-local function fadeProps(d)
-	if d:IsA("UIStroke") or d.ClassName == "UIShadow" then return { "Transparency" } end
-	if not d:IsA("GuiObject") then return nil end
-	if d:IsA("TextLabel") or d:IsA("TextButton") or d:IsA("TextBox") then return { "BackgroundTransparency", "TextTransparency" } end
-	if d:IsA("ImageLabel") or d:IsA("ImageButton") then return { "BackgroundTransparency", "ImageTransparency" } end
-	return { "BackgroundTransparency" }
-end
-local function effective(o)
-	local a = 1
-	while o do
-		a *= fx[o] or 1
-		o = o.Parent
-	end
-	return a
-end
--- "opacity" do CSS: aplica num elemento e em tudo dentro dele, sem borrar
-local function setAlpha(root, alpha)
-	if not root then return end
-	if root.Parent == nil and root.ClassName ~= "ScreenGui" and root.ClassName ~= "CanvasGroup" then return end
-	alpha = math.clamp(alpha, 0, 1)
-	fx[root] = alpha < 1 and alpha or nil
-	local inherited = 1
-	local p = root.Parent
-	while p do
-		local v = fx[p]
-		if v then inherited *= v end
-		p = p.Parent
-	end
-	local function walk(o, parentAlpha)
-		local a = parentAlpha * (fx[o] or 1)
-		local props = fadeProps(o)
-		if props then
-			local b = base[o]
-			if a < 1 then
-				if not b then
-					b = {}
-					for _, prop in props do b[prop] = o[prop] end
-					base[o] = b
-				end
-			end
-			if b then
-				for prop, v in b do o[prop] = 1 - (1 - v) * a end
-				if a >= 1 then base[o] = nil end
-			end
-		end
-		for _, c in ipairs(o:GetChildren()) do
-			if c:IsA("GuiObject") or c:IsA("UIStroke") or c.ClassName == "UIShadow" then
-				walk(c, a)
-			end
-		end
-	end
-	walk(root, inherited)
-end
-local TEXT_ALIAS = { ImageColor3 = "TextColor3", ImageTransparency = "TextTransparency" }
-local function getProp(o, p)
-	if p == "Alpha" then return fx[o] or 1 end
-	local b = base[o]
-	if b and b[p] ~= nil then return b[p] end
-	return o[p]
-end
-local function setProp(o, p, v)
-	if p == "Alpha" then setAlpha(o, v) return end
-	local b = base[o]
-	if b and b[p] ~= nil then
-		b[p] = v
-		o[p] = 1 - (1 - v) * effective(o)
-	else
-		o[p] = v
-	end
-end
-
 local SPEED = 1.65 -- maior = animações mais lentas
 local jobs = {}
+local TEXT_ALIAS = { ImageColor3 = "TextColor3", ImageTransparency = "TextTransparency" }
 local function tween(o, props, dur, ease, done, delay)
 	if not o then return end
 	local slot = jobs[o] or {}
@@ -24798,7 +24726,7 @@ local function tween(o, props, dur, ease, done, delay)
 		if isText then prop = TEXT_ALIAS[prop] or prop end
 		local d, wait_ = dur or DUR, delay or 0
 		if d < 0.7 then d, wait_ = d * SPEED, wait_ * SPEED end
-		slot[prop] = { from = getProp(o, prop), to = goal, t = -wait_, d = d, e = ease or EASE, done = first and done or nil }
+		slot[prop] = { from = o[prop], to = goal, t = -wait_, d = d, e = ease or EASE, done = first and done or nil }
 		first = false
 	end
 end
@@ -24814,7 +24742,7 @@ on(RunService.RenderStepped, function(dt)
 				j.t += dt
 				if j.t > 0 then
 					local a = math.min(j.t / j.d, 1)
-					setProp(o, prop, lerp(j.from, j.to, j.e(a)))
+					o[prop] = lerp(j.from, j.to, j.e(a))
 					if a >= 1 then
 						slot[prop] = nil
 						if j.done then finished[#finished + 1] = j.done end
@@ -24828,7 +24756,7 @@ on(RunService.RenderStepped, function(dt)
 	for f in steppers do f(dt) end
 end)
 
--- ===================== camadas com fade (CanvasGroup só durante a animação = texto nítido) =====================
+-- ===================== camadas =====================
 local function Layer(parent, props)
 	local host = new("Frame", { Size = UDim2.fromScale(1, 1), Parent = parent })
 	for k, v in props or {} do host[k] = v end
@@ -24836,39 +24764,17 @@ local function Layer(parent, props)
 	return { host = host, content = content }
 end
 local function fade(L, show, dy, dur, done, delay)
-	dy, dur = dy or 8, dur or DUR
+	if not L then return end
 	L.fadeToken = (L.fadeToken or 0) + 1
 	local token = L.fadeToken
-	if not L.group then
-		local ok, group = pcall(function()
-			return new("CanvasGroup", {
-				Size = UDim2.fromScale(1, 1), GroupTransparency = show and 1 or 0,
-				Position = UDim2.fromOffset(0, show and dy or 0), ZIndex = L.content.ZIndex,
-			})
-		end)
-		if ok and group then
-			L.group = group
-			L.content.Parent = L.group
-			L.group.Parent = L.host
+	L.host.Visible = show and true or false
+	if L.content then L.content.Position = UDim2.fromOffset(0, 0) end
+	if done then
+		if delay and delay > 0 then
+			task.delay(delay, function() if L.fadeToken == token then done() end end)
+		else
+			task.defer(function() if L.fadeToken == token then done() end end)
 		end
-	end
-	L.host.Visible = true
-	local function finish()
-		if L.fadeToken ~= token then return end
-		if L.group then
-			L.content.Parent = L.host
-			L.group:Destroy()
-			L.group = nil
-		end
-		L.host.Visible = show
-		if done then done() end
-	end
-	if L.group then
-		tween(L.group, { GroupTransparency = show and 0 or 1, Position = UDim2.fromOffset(0, show and 0 or dy) }, dur, EASE, finish, delay)
-	else
-		if L.content then setAlpha(L.content, show and 1 or 0) end
-		L.host.Visible = show
-		if done then task.defer(done) end
 	end
 end
 
@@ -25338,7 +25244,7 @@ local function removeToast(t)
 	if not i then return end
 	table.remove(toasts, i)
 	tween(t.scale, { Scale = 0.96 }, 0.48, SOFT)
-	tween(t.card, { Position = UDim2.fromOffset(32, 0), Alpha = 0 }, 0.48, SOFT)
+	tween(t.card, { Position = UDim2.fromOffset(32, 0) }, 0.48, SOFT)
 	task.delay(0.48 * SPEED + 0.05, function() if t.f and t.f.Parent then t.f:Destroy() end end)
 	restack()
 end
@@ -25368,8 +25274,6 @@ local function notify(title, desc, kind, force, duration)
 	corner(fill, 2)
 	tween(fill, { Size = UDim2.fromScale(0, 1) }, duration, function(a) return a end)
 	t.scale = new("UIScale", { Scale = 0.96, Parent = t.card })
-	setAlpha(t.card, 0)
-	tween(t.card, { Alpha = 1 }, 0.48, SOFT)
 	tween(t.scale, { Scale = 1 }, 0.48, SOFT)
 	toasts[#toasts + 1] = t
 	if #toasts > 5 then removeToast(toasts[1]) end
@@ -25413,7 +25317,7 @@ closePopup = function()
 	openPopup = nil
 	if p.onClose then p.onClose() end
 	p.depth(false)
-	fade(p.layer, false, -6, DUR, function() end)
+	fade(p.layer, false)
 end
 local function Popup(anchor, width, height, onClose)
 	local layer = Layer(overlay, { Size = UDim2.fromOffset(width, height), Visible = false })
@@ -25461,7 +25365,7 @@ local function Popup(anchor, width, height, onClose)
 		popScale.Scale = BASE * 0.96
 		tween(popScale, { Scale = BASE })
 		p.depth(true)
-		fade(layer, true, -6)
+		fade(layer, true)
 	end
 	return p
 end
@@ -25481,17 +25385,9 @@ local tabButtons = {}
 local function cancelFade(L)
 	if not L then return end
 	L.fadeToken = (L.fadeToken or 0) + 1
-	if L.group then
-		local g = L.group
-		L.group = nil
-		if L.content then
-			L.content.Parent = L.host
-			L.content.Position = UDim2.fromOffset(0, 0)
-			setAlpha(L.content, 1)
-		end
-		pcall(function() g:Destroy() end)
-	elseif L.content then
-		setAlpha(L.content, 1)
+	if L.content then
+		L.content.Parent = L.host
+		L.content.Position = UDim2.fromOffset(0, 0)
 	end
 end
 local function selectTab(id, instant)
@@ -25515,11 +25411,6 @@ local function selectTab(id, instant)
 		cancelFade(to.layer)
 		to.layer.host.Visible = true
 		to.layer.content.Position = UDim2.fromOffset(0, 0)
-		if not instant then
-			fade(to.layer, true, 8)
-		else
-			setAlpha(to.layer.content, 1)
-		end
 	end
 	relayoutPages()
 end
@@ -25536,7 +25427,7 @@ local function addTab(name, iconName)
 		list(cols[c], 10)
 		pad(cols[c], 0, 0, 0, 14)
 	end
-	pages[id] = { layer = layer, sf = sf, cols = cols, name = name, counts = { 0, 0 } }
+	pages[id] = { layer = layer, sf = sf, cols = cols, name = name, counts = { 0, 0 }, created = 0 }
 	local active = i == 1
 	if active then current = id end
 	local wide = 12 + 17 + 8 + math.ceil(textWidth(name, 13, SEMI)) + 12
@@ -25570,8 +25461,18 @@ local function isSingleColumn()
 end
 local function layoutPage(page)
 	if not page then return end
-	local single = isSingleColumn()
 	local avail = math.max(200, WIDTH - 20)
+	local single = isSingleColumn()
+	if not single then
+		local used1, used2 = false, false
+		for _, card in cards do
+			if card.page == page and card.wrap.Visible then
+				if card.col == 2 then used2 = true else used1 = true end
+			end
+		end
+		if not used1 and not used2 then used1 = true end
+		if not used2 then single = true end
+	end
 	local colW = single and avail or math.floor((avail - 10) / 2)
 	page.cols[1].Position = UDim2.fromOffset(10, 10)
 	page.cols[1].Size = UDim2.fromOffset(colW, 0)
@@ -25580,7 +25481,7 @@ local function layoutPage(page)
 	page.cols[2].Visible = not single
 	for _, card in cards do
 		if card.page == page then
-			local parent = single and page.cols[1] or page.cols[card.col or 1]
+			local parent = (single or card.col ~= 2) and page.cols[1] or page.cols[2]
 			if card.wrap.Parent ~= parent then card.wrap.Parent = parent end
 		end
 	end
@@ -25599,7 +25500,10 @@ local function roundTop(o, r)
 end
 
 local function Card(page, col, title, ic)
-	local wrap = new("Frame", { Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, LayoutOrder = #cards + 1, Parent = pages[page].cols[col] })
+	local pg = pages[page]
+	pg.created += 1
+	local order = pg.created
+	local wrap = new("Frame", { Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, LayoutOrder = order, Parent = pg.cols[col] })
 	local f = new("Frame", { Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, BackgroundColor3 = C.bg, Parent = wrap })
 	corner(f, 8)
 	stroke(f)
@@ -26243,6 +26147,7 @@ end
 
 -- marca d'água (arrastável)
 local watermark = new("Frame", { AnchorPoint = Vector2.new(0, 1), Position = UDim2.new(0, 18, 1, -18), Size = UDim2.fromOffset(0, 32), AutomaticSize = Enum.AutomaticSize.X, BackgroundColor3 = C.bg, Active = true, Parent = gui })
+local watermarkLabel
 do
 	corner(watermark, 10)
 	stroke(watermark)
@@ -26253,22 +26158,25 @@ do
 	local mark = icon("logo", 16, C.white, watermark, { LayoutOrder = 1 })
 	if options.Icon then IconLib.set(mark, options.Icon, C.white) end
 	local text = type(options.Watermark) == "string" and options.Watermark or tostring(options.Title or "Atlas")
-	new("TextLabel", { Text = text, TextSize = 12, FontFace = font(SEMI), Size = UDim2.fromOffset(math.ceil(textWidth(text, 12, SEMI)) + 2, 20), LayoutOrder = 2, Parent = watermark })
+	watermarkLabel = new("TextLabel", { Text = text, TextSize = 12, FontFace = font(SEMI), Size = UDim2.fromOffset(math.ceil(textWidth(text, 12, SEMI)) + 2, 20), LayoutOrder = 2, Parent = watermark })
 	draggable(watermark, watermark, 12)
 	watermark.Visible = false
 end
 local function showPanel(panel, v, delta)
-	local st = panelState[panel] or { shown = true }
-	panelState[panel] = st
+	v = v == true
+	local st = panelState[panel]
+	if not st then
+		st = { shown = panel.Visible, pos = panel.Position }
+		panelState[panel] = st
+	end
 	if st.shown == v then return end
 	st.shown = v
 	if v then
+		panel.Position = st.pos
 		panel.Visible = true
-		tween(panel, { Position = st.pos, Alpha = 1 })
 	else
 		st.pos = panel.Position
-		tween(panel, { Position = st.pos + delta, Alpha = 0 }, DUR, EASE)
-		task.delay(DUR * SPEED, function() if not st.shown then panel.Visible = false end end)
+		panel.Visible = false
 	end
 end
 
@@ -26443,14 +26351,9 @@ local function clearGrid(g)
 end
 local function tile(grid, i, name, meta, desc)
 	local cell = new("Frame", { LayoutOrder = i, Parent = grid })
-	local t = new("Frame", { Size = UDim2.fromScale(1, 1), Position = UDim2.fromOffset(0, 10), BackgroundColor3 = C.tile, Parent = cell })
+	local t = new("Frame", { Size = UDim2.fromScale(1, 1), BackgroundColor3 = C.tile, Parent = cell })
 	corner(t, 10)
 	local st = stroke(t)
-	t.Position = UDim2.fromOffset(0, 10)
-	task.defer(function()
-		setAlpha(t, 0)
-		tween(t, { Position = UDim2.new(), Alpha = 1 }, DUR, EASE, nil, math.min(i - 1, 8) * 0.04)
-	end)
 	on(t.MouseEnter, function() tween(t, { Position = UDim2.fromOffset(0, -1), BackgroundColor3 = C.head }, FAST) tween(st, { Color = hex("46464e") }, FAST) end)
 	on(t.MouseLeave, function() tween(t, { Position = UDim2.new(), BackgroundColor3 = C.tile }, FAST) tween(st, { Color = C.line }, FAST) end)
 	label(t, name ~= "" and name or "Untitled", 13, C.white, SEMI, { Position = UDim2.fromOffset(12, 10), Size = UDim2.new(1, -24, 0, 17) })
@@ -26714,9 +26617,7 @@ function rise()
 	for i, c in blocks do
 		local wrap = new("Frame", { Size = c.Size, AutomaticSize = c.AutomaticSize, LayoutOrder = c.LayoutOrder, Parent = view })
 		c.Parent = wrap
-		c.Position = UDim2.fromOffset(0, 10)
-		setAlpha(c, 0)
-		tween(c, { Position = UDim2.new(), Alpha = 1 }, DUR, EASE, nil, math.min(i - 1, 8) * 0.04)
+		c.Position = UDim2.new()
 	end
 end
 
@@ -26886,15 +26787,11 @@ local function runSearch()
 			card.wrap.Visible = true
 			if card.scale then card.scale.Scale = 1 end
 			card.frame.Position = UDim2.fromOffset(0, 0)
-			setAlpha(card.frame, 1)
 			for _, it in card.items do
 				it.match = true
 				it.state = 1
 				it.f.Visible = true
-				if it.inner then
-					it.inner.Position = UDim2.fromOffset(0, 0)
-					setAlpha(it.inner, 1)
-				end
+				if it.inner then it.inner.Position = UDim2.fromOffset(0, 0) end
 			end
 		end
 		local origin = searchInput:GetAttribute("OriginTab")
@@ -26922,10 +26819,7 @@ local function runSearch()
 			if it.state ~= state or it.f.Visible ~= ok then
 				it.state = state
 				it.f.Visible = ok
-				if it.inner then
-					it.inner.Position = UDim2.fromOffset(0, 0)
-					setAlpha(it.inner, state)
-				end
+				if it.inner then it.inner.Position = UDim2.fromOffset(0, 0) end
 			end
 		end
 		local show = hits > 0 or head
@@ -26935,7 +26829,6 @@ local function runSearch()
 				card.wrap.Visible = true
 				if card.scale then card.scale.Scale = 1 end
 				card.frame.Position = UDim2.fromOffset(0, 0)
-				setAlpha(card.frame, 1)
 			else
 				card.wrap.Visible = false
 			end
@@ -26976,37 +26869,6 @@ on(searchInput.FocusLost, function()
 	tween(searchStroke, { Transparency = 1 })
 	task.delay(0.15, function() if searching and searchInput.Text == "" and not searchInput:IsFocused() then setSearch(false) end end)
 end)
-
-local edgeClock = 0
-local function edgeFade()
-	if searching or hidden or minimized or cloudOpen then return end
-	local now = os.clock()
-	if now - edgeClock < 0.09 then return end
-	edgeClock = now
-	local page = pages[current]
-	if not page or not page.layer.host.Visible or page.sf.AbsoluteWindowSize.Y <= 0 then return end
-	local top_, bottom = page.sf.AbsolutePosition.Y, page.sf.AbsolutePosition.Y + page.sf.AbsoluteWindowSize.Y
-	for _, card in cards do
-		if card.page == current and card.wrap.Visible then
-			for _, it in card.items do
-				if it.f.Visible and it.f.Parent then
-					local y, h = it.f.AbsolutePosition.Y, math.max(it.f.AbsoluteSize.Y, 1)
-					local overlap = (math.min(y + h, bottom) - math.max(y, top_)) / h
-					local edge
-					if it.state == 0.15 then edge = overlap < 0.72 else edge = overlap < 0.58 end
-					local state = not it.match and 0 or edge and 0.15 or 1
-					if it.state ~= state then
-						it.state = state
-						if it.inner then
-							setAlpha(it.inner, state)
-							it.inner.Position = UDim2.fromOffset(0, state == 0.15 and 6 or 0)
-						end
-					end
-				end
-			end
-		end
-	end
-end
 
 -- ===================== teclado =====================
 local MOUSE = { [Enum.UserInputType.MouseButton1] = "Mouse 1", [Enum.UserInputType.MouseButton2] = "Mouse 2", [Enum.UserInputType.MouseButton3] = "Mouse 3" }
@@ -27061,42 +26923,19 @@ task.defer(function() -- espera você terminar de montar os elementos
 	if options.Fullscreen then setFullscreen(true) end
 	applyGeometry()
 	relayoutPages()
-	stats.Visible, hud.Visible, watermark.Visible = true, true, true
-	local markPos = watermark.Position
 	refreshHud()
+	local statsShown = options.StatBar ~= false
+	local hudShown = options.KeybindList ~= false
+	local markShown = options.Watermark and true or false
+	stats.Visible = statsShown
+	hud.Visible = hudShown
+	watermark.Visible = markShown
+	panelState[stats] = { shown = statsShown, pos = stats.Position }
+	panelState[hud] = { shown = hudShown, pos = hud.Position }
+	panelState[watermark] = { shown = markShown, pos = watermark.Position }
 	win.Visible = true
-	winScale.Scale = BASE * 0.96
-	tween(winScale, { Scale = BASE }, 0.8, OUT, nil, 0.15)
-	backdrop.BackgroundTransparency = 1
-	tween(backdrop, { BackgroundTransparency = getWindowTransparency() }, 0.8, OUT, nil, 0.15)
-	fade(winLayer, true, 18, 0.8, nil, 0.15)
-	local n = 0
-	for _, card in cards do
-		if card.page == current then
-			card.frame.Position = UDim2.fromOffset(0, 14)
-			setAlpha(card.frame, 0)
-			tween(card.frame, { Position = UDim2.new(), Alpha = 1 }, 0.8, OUT, nil, 0.4 + n * 0.1)
-			n += 1
-		end
-	end
-	local statsPos, hudPos = stats.Position, hud.Position
-	stats.Position, hud.Position = statsPos + UDim2.fromOffset(0, -14), hudPos + UDim2.fromOffset(-18, 0)
-	setAlpha(stats, 0)
-	setAlpha(hud, 0)
-	setAlpha(watermark, 0)
-	tween(watermark, { Alpha = 1 }, 0.8, OUT, nil, 0.85)
-	tween(stats, { Position = statsPos, Alpha = 1 }, 0.8, OUT, nil, 0.65)
-	tween(hud, { Position = hudPos, Alpha = 1 }, 0.8, OUT, nil, 0.75)
-	task.delay(1.3, function() if alive then steppers[edgeFade] = true end end)
-	-- o que começa desligado nas opções
-	for panel, info in { [stats] = { options.StatBar, statsPos }, [hud] = { options.KeybindList, hudPos }, [watermark] = { options.Watermark and true or false, markPos } } do
-		if info[1] == false then
-			panelState[panel] = { shown = false, pos = info[2] }
-			jobs[panel] = nil
-			setAlpha(panel, 0)
-			panel.Visible = false
-		end
-	end
+	winScale.Scale = BASE
+	backdrop.BackgroundTransparency = getWindowTransparency()
 end)
 
 -- ===================== API pública =====================
@@ -27470,7 +27309,19 @@ function Window:SetStatBar(v)
 	if type(v) == "table" then v = setStatItems(v) end
 	showPanel(stats, v, UDim2.fromOffset(0, -10))
 end
-function Window:SetWatermark(v) showPanel(watermark, v, UDim2.fromOffset(-14, 0)) end
+function Window:SetWatermark(v)
+	if type(v) == "string" then
+		if v == "" then
+			showPanel(watermark, false, UDim2.fromOffset(-14, 0))
+		else
+			watermarkLabel.Text = v
+			watermarkLabel.Size = UDim2.fromOffset(math.ceil(textWidth(v, 12, SEMI)) + 2, 20)
+			showPanel(watermark, true, UDim2.fromOffset(-14, 0))
+		end
+	else
+		showPanel(watermark, v == true, UDim2.fromOffset(-14, 0))
+	end
+end
 function Window:SetKeybindList(v) showPanel(hud, v, UDim2.fromOffset(-14, 0)) end
 function Window:EditOpenButton(o) buildOpenButton(o) end
 function Window:OnUnload(f) unloadHooks[#unloadHooks + 1] = f end
