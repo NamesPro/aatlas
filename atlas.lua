@@ -24446,6 +24446,8 @@ do
 end
 local MEDIUM, SEMI, BOLD = Enum.FontWeight.Medium, Enum.FontWeight.SemiBold, Enum.FontWeight.Bold
 
+local THEME_OBJECTS = setmetatable({}, { __mode = "k" })
+
 local function new(class, props, children)
 	local o = Instance.new(class)
 	if o:IsA("GuiObject") then
@@ -24465,6 +24467,16 @@ local function new(class, props, children)
 	end
 	if props and props.BackgroundColor3 and props.BackgroundTransparency == nil then o.BackgroundTransparency = 0 end
 	for _, c in children or {} do c.Parent = o end
+	local bindings = {}
+	for _, property in { "BackgroundColor3", "TextColor3", "ImageColor3", "Color" } do
+		local ok, value = pcall(function() return o[property] end)
+		if ok and typeof(value) == "Color3" then
+			for themeKey, themeValue in C do
+				if value == themeValue then bindings[property] = themeKey break end
+			end
+		end
+	end
+	if next(bindings) then THEME_OBJECTS[o] = bindings end
 	o.Parent = parent
 	return o
 end
@@ -25159,6 +25171,8 @@ local shadowNear = shadow(backdrop, 45, 0.08)
 local shadowFar = shadow(backdrop, 110, 0.18)
 local winLayer = Layer(win)
 local root = winLayer.content
+root.ClipsDescendants = true
+corner(root, 12)
 local border = new("Frame", { Size = UDim2.new(1, -2, 1, -2), Position = UDim2.fromOffset(1, 1), ZIndex = 50, Parent = root })
 corner(border, 11)
 stroke(border)
@@ -28238,6 +28252,16 @@ function Atlas:SetTheme(nameOrTheme)
 		if C[k] ~= nil then
 			if type(v) == "string" then C[k] = hex(v)
 			elseif typeof(v) == "Color3" then C[k] = v end
+		end
+	end
+	for object, bindings in THEME_OBJECTS do
+		if object and object.Parent then
+			for property, key in bindings do
+				local value = C[key]
+				if value ~= nil then pcall(function() object[property] = value end) end
+			end
+		else
+			THEME_OBJECTS[object] = nil
 		end
 	end
 	for _, fn in themeHooks do pcall(fn, themeName, t) end
